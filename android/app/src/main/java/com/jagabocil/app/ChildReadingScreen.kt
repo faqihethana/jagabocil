@@ -1,5 +1,13 @@
 package com.jagabocil.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -112,7 +120,7 @@ import kotlinx.coroutines.delay
         ReadingBanner(
             null,
             if (permit != null && !expired) "Izin TV siap" else "Tugas bacaanmu",
-            "$approved dari ${child.readingTasks.size} tugas disetujui.",
+            taskProgress(approved, child.readingTasks.size),
             if (permit != null && !expired) Mint else Sky,
             if (permit != null && !expired) Icons.Outlined.Tv else Icons.AutoMirrored.Outlined.MenuBook,
         )
@@ -132,7 +140,7 @@ import kotlinx.coroutines.delay
                 }?.status == "rejected"
                 val status = when (recitation?.status) {
                     "approved" -> "Disetujui"
-                    "pending" -> "Menunggu orang tua"
+                    "pending" -> "Terkirim · Menunggu orang tua"
                     else -> if (retry) "Rekam ulang" else "Mulai"
                 }
                 val book = task.kind == "book"
@@ -140,7 +148,8 @@ import kotlinx.coroutines.delay
                 TaskLink(task.title(vm.quran), detail,
                     if (book) Icons.Outlined.Book else Icons.AutoMirrored.Outlined.MenuBook,
                     if (recitation?.status == "approved") Mint else if (book) Butter else Sky,
-                    enabled = !vm.busy && recitation == null && permit == null) { vm.openTask(task) }
+                    enabled = !vm.busy && recitation == null && permit == null,
+                    trailing = if (recitation?.status == "pending") ({ SentCheck(vm, recitation.id) }) else null) { vm.openTask(task) }
                 recitation?.let { AiReadingSummary(it) }
             }
         }
@@ -197,7 +206,8 @@ import kotlinx.coroutines.delay
         else microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
     BoxWithConstraints(Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = 20.dp)) {
-        val inlineControls = maxHeight < 480.dp || LocalDensity.current.fontScale > 1.4f
+        val compact = maxHeight < 480.dp || LocalDensity.current.fontScale > 1.4f
+        val inlineControls = compact && step != ReadingStep.Recording
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step == ReadingStep.Read) {
                 LibraryHeader(if (readingBook) "Baca buku" else "Ngaji", { vm.screen = "home" })
@@ -234,7 +244,20 @@ import kotlinx.coroutines.delay
                     }
                 }
             }
-            if (step.showsVerses && !inlineControls) {
+            if (step == ReadingStep.Recording && compact) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val remaining = (minSeconds - vm.seconds).coerceAtLeast(0)
+                    Text("%02d:%02d".format(vm.seconds / 60, vm.seconds % 60))
+                    Button(onClick = vm::finishRecording, enabled = remaining == 0 && !vm.busy,
+                        modifier = Modifier.weight(1f)) {
+                        Text(if (remaining > 0) "$remaining detik lagi" else "Selesai merekam")
+                    }
+                    IconButton(onClick = vm::discardRecording, enabled = !vm.busy) {
+                        Icon(Icons.Outlined.Close, "Batalkan rekaman")
+                    }
+                }
+            } else if (step.showsVerses && !inlineControls) {
                 ReadingControls(vm, step, minSeconds, last, canRecord, ::start)
                 Spacer(Modifier.height(4.dp))
             }
@@ -268,7 +291,15 @@ import kotlinx.coroutines.delay
                         OutlinedButton(onClick = vm::previewRecording, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
                             Text(if (vm.playing == "local") "Hentikan audio" else "Dengarkan rekaman")
                         }
-                        Button(onClick = vm::upload, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Kirim bacaan") }
+                        vm.uploadError?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                        Button(onClick = vm::upload, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
+                            Text(when {
+                                vm.uploading -> "Mengirim…"
+                                vm.uploadError != null -> "Coba kirim lagi"
+                                else -> "Kirim bacaan"
+                            })
+                        }
                     } else Text("Rekaman perlu minimal $minSeconds detik.", color = Amber)
                     TextButton(onClick = vm::discardRecording, enabled = !vm.busy) { Text("Hapus dan kembali membaca") }
                 }
@@ -286,6 +317,17 @@ import kotlinx.coroutines.delay
     }
 }
 
+@Composable private fun SentCheck(vm: AppViewModel, id: String) {
+    val opacity = remember(id) { Animatable(if (vm.sentRecordingId == id) 0f else 1f) }
+    LaunchedEffect(id) {
+        if (vm.sentRecordingId == id) {
+            vm.acknowledgeSent(id)
+            opacity.animateTo(1f, tween(180))
+        }
+    }
+    Icon(Icons.Outlined.CheckCircle, null, Modifier.alpha(opacity.value), tint = Forest)
+}
+
 @Composable private fun ReadingResultCard(vm: AppViewModel, child: Child, step: ReadingStep) {
     val approved = step is ReadingStep.Approved
     val recitation = when (step) {
@@ -295,7 +337,7 @@ import kotlinx.coroutines.delay
     }
     ReadingBanner(
         if (approved) "Izin TV siap" else null,
-        if (approved) "Bacaan disetujui" else "Menunggu persetujuan",
+        if (approved) "Bacaan disetujui" else "Terkirim · Menunggu orang tua",
         recitation.readingTitle(vm.quran),
         if (approved) Mint else Butter,
         if (approved) Icons.Outlined.Tv else Icons.Outlined.Headphones,
@@ -306,7 +348,10 @@ import kotlinx.coroutines.delay
             if (approved) {
                 TvPermitControls(vm, child, recitation.id, recitation.expiresAt)
             } else {
-                Text("Ayah atau Ibu akan mendengarkan bacaanmu.", color = Muted)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SentCheck(vm, recitation.id)
+                    Text("Ayah atau Ibu akan mendengarkan bacaanmu.", color = Muted)
+                }
                 OutlinedButton(onClick = { vm.checkReadingResult(recitation.id) }, enabled = !vm.busy,
                     modifier = Modifier.fillMaxWidth()) {
                     if (vm.checkingReadingResult) {

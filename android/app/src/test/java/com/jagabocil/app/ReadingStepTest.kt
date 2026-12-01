@@ -25,4 +25,27 @@ class ReadingStepTest {
         assertEquals(ReadingStep.Read, readingStep(false, false, emptyList(), now))
         assertEquals(ReadingStep.Read, readingStep(false, false, listOf(pending.copy(status = "rejected")), now))
     }
+
+    @Test fun parentAndChildAgreeOnPartialAndCompletePlans() {
+        val child = Child("child", "A", "manual", "112", 5, 2, "none", false,
+            readingAssignment = "plan", readingCycle = 2,
+            readingTasks = listOf(ReadingTask("quran", "one"), ReadingTask("book", "two")))
+        val first = approved.copy(id = "r1", taskId = "one", taskCycle = 2, reviewedAt = now, expiresAt = null)
+        val second = first.copy(id = "r2", taskId = "two")
+        val data = Dashboard("parent", "P", false, listOf(child),
+            listOf(first, second.copy(taskCycle = 1), second.copy(childId = "other")), emptyList(), now)
+        assertEquals("1 dari 2 tugas disetujui. Masih ada 1 tugas.", data.approvalMessage(first.id, now))
+        assertEquals(taskProgress(1, 2), data.approvalMessage(first.id, now))
+        val done = data.copy(recitations = listOf(first, second))
+        assertEquals("Semua tugas disetujui. Izin TV siap.", done.approvalMessage(second.id, now))
+        assertEquals("Bacaan disetujui.", done.approvalMessage(second.id, now + 120_000))
+        val truncated = data.copy(recitations = listOf(first) + List(99) { pending })
+        assertEquals("Bacaan disetujui.", truncated.approvalMessage(first.id, now))
+    }
+
+    @Test fun standaloneApprovalChecksWhetherThePermitIsUsable() {
+        val data = Dashboard("parent", "P", false, emptyList(), listOf(approved), emptyList(), now)
+        assertEquals("Bacaan disetujui. Izin TV siap.", data.approvalMessage(approved.id, now))
+        assertEquals("Bacaan disetujui.", data.approvalMessage(approved.id, now + 1))
+    }
 }

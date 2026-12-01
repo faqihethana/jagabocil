@@ -57,6 +57,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var message by mutableStateOf<String?>(null)
     var recording by mutableStateOf(false); private set
     var seconds by mutableIntStateOf(0); private set
+    var uploading by mutableStateOf(false); private set
+    var uploadError by mutableStateOf<String?>(null); private set
+    var sentRecordingId by mutableStateOf<String?>(null); private set
+    fun acknowledgeSent(id: String) { if (sentRecordingId == id) sentRecordingId = null }
+    private val onboarding = application.getSharedPreferences("child-onboarding", android.content.Context.MODE_PRIVATE)
+    var awaitingFirstReading by mutableStateOf(onboarding.getStringSet("waiting", emptySet()).orEmpty().toSet())
+        private set
+    private fun rememberWaiting(ids: Set<String>) {
+        if (ids == awaitingFirstReading) return
+        awaitingFirstReading = ids
+        onboarding.edit().putStringSet("waiting", ids).apply()
+    }
     var recordedFile by mutableStateOf<File?>(null); private set
     var playing by mutableStateOf<String?>(null); private set
     var selectedSurahId by mutableStateOf<String?>(null); private set
@@ -97,6 +109,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     private fun clearSession() {
+        sentRecordingId = null
         store.clear()
         api.token = ""
         dashboard = null
@@ -125,6 +138,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         coroutineContext.ensureActive()
         clockOffset = result.serverTime - System.currentTimeMillis()
         lastLoadedAt = SystemClock.elapsedRealtime()
+        if (result.role == "parent") rememberWaiting(awaitingFirstReading - result.recitations.map { it.childId }.toSet())
         val previous = dashboard
         if (previous == null || previous != result.copy(serverTime = previous.serverTime)) dashboard = result
         if (result.role == "child") {
@@ -254,6 +268,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val child = api.json.decodeFromString<UpdatedChild>(api.request("/children/accounts", "POST",
             api.body("name" to name, "username" to username, "password" to password))).child
         dashboard = dashboard?.let { it.copy(children = (it.children + child).sortedBy { profile -> profile.name }) }
+        rememberWaiting(awaitingFirstReading + child.id)
         onCreated()
         message = "Akun ${child.name} siap. Masuk di HP anak dengan username dan kata sandinya."
     }
@@ -290,7 +305,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun review(id: String, approve: Boolean) = action {
         api.request("/recitations/$id/review", "POST", api.body("decision" to if (approve) "approve" else "reject")); load()
         if (screen == "review:$id") { stopPlayback(); screen = "home" }
-        message = if (approve) "Bacaan disetujui. Izin TV sudah tersedia." else "Permintaan untuk membaca ulang sudah dikirim."
+        message = if (approve) dashboard?.approvalMessage(id, serverNow()) ?: "Bacaan disetujui." else "Permintaan untuk membaca ulang sudah dikirim."
     }
     fun openReview(id: String) {
         if (!loggedIn) return
@@ -399,6 +414,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun discardRecording() {
         stopPlayback(); ticker?.cancel(); recording = false; recorder.discard()
+        uploadError = null
         recordedFile = null; recordedSurahId = null; recordedRevision = null; recordedBookId = null; recordedTask = null; seconds = 0
     }
     fun foregrounded() {
@@ -458,8 +474,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             message = "Infrared 38 kHz siap di HP ini. Coba tombol power setelah mendapat izin."
         }
     }
-    fun upload() = action {
+    fun upload() = action(onError = { error ->
+        if (recordedFile != null) uploadError = error else message = error
+    }) {
         val file = recordedFile ?: return@action
+        uploadError = null
+        uploading = true
         val result = try {
             api.json.decodeFromString<UploadedRecitation>(
                 api.upload(file, recordedSurahId, recordedRevision, recordedBookId, recordedTask?.first?.id, recordedTask?.second),
@@ -470,8 +490,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 load()
             }
             throw error
-        }
+        } finally { uploading = false }
         discardRecording()
+        sentRecordingId = result.id
         dashboard = dashboard?.let { data ->
             data.copy(
                 recitations = listOf(result) + data.recitations.filter { it.id != result.id },
@@ -480,7 +501,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         screen = "home"
-        message = "Rekaman bacaan terkirim."
+        if (result.status != "pending") message = "Rekaman bacaan terkirim."
     }
     fun play(rec: Recitation) = action {
         if (playing == rec.id) { stopPlayback(); return@action }

@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
             }
         }) { insets ->
         Column(Modifier.padding(insets).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (vm.busy && !vm.checkingReadingResult) {
+            if (vm.busy && !vm.checkingReadingResult && !vm.uploading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = Forest, trackColor = Mint)
             }
             val data = vm.dashboard
@@ -242,14 +242,6 @@ private fun readingTaskReturn(route: String) =
                 Brand()
             }
             if (role == null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.screen = "quran" }, modifier = Modifier.weight(1f)) { Text("Baca Al-Qur’an") }
-                    OutlinedButton(onClick = { vm.openBooks() }, modifier = Modifier.weight(1f)) { Text("Buka rak buku") }
-                }
-                Surface(color = Peach, modifier = Modifier.fillMaxWidth().padding(top = extraSpace * 0.12f),
-                    shape = RoundedCornerShape(30.dp)) {
-                    FamilyIllustration(Modifier.fillMaxWidth().height(228.dp + extraSpace * 0.24f).padding(8.dp))
-                }
                 Column(Modifier.padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Baca dulu,\nbaru nonton.", Modifier.semantics { heading() },
                         style = MaterialTheme.typography.headlineLarge, color = Ink)
@@ -259,6 +251,15 @@ private fun readingTaskReturn(route: String) =
                 Column(Modifier.padding(top = extraSpace * 0.23f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TaskLink("Orang tua", "Atur tugas dan periksa bacaan.", Icons.Outlined.People, Mint) { role = "parent" }
                     TaskLink("Aku anak", "Masuk dan mulai membaca.", Icons.Outlined.Mic, Sky) { role = "child" }
+                }
+                SectionTitle("Baca tanpa masuk")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.screen = "quran" }, modifier = Modifier.weight(1f)) { Text("Baca Al-Qur’an") }
+                    OutlinedButton(onClick = { vm.openBooks() }, modifier = Modifier.weight(1f)) { Text("Buka rak buku") }
+                }
+                Surface(color = Peach, modifier = Modifier.fillMaxWidth().padding(top = extraSpace * 0.12f),
+                    shape = RoundedCornerShape(30.dp)) {
+                    FamilyIllustration(Modifier.fillMaxWidth().height(228.dp + extraSpace * 0.24f).padding(8.dp))
                 }
             } else {
                 ReadingBanner(
@@ -341,13 +342,22 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
         ParentQuickAccess(vm)
         return
     }
+    val needsHandoff = data.children.any { it.id in vm.awaitingFirstReading && it.username != null }
     ReadingBanner("Bacaan keluarga", when {
+        needsHandoff && data.recitations.isEmpty() -> "Lanjutkan di HP anak"
         data.recitations.isEmpty() -> "Menunggu bacaan pertama"
         pending.isEmpty() -> "Semua bacaan sudah diperiksa"
         else -> "${pending.size} bacaan menunggu"
     },
         if (pending.isEmpty()) "Rekaman baru akan muncul di sini." else "Dengarkan bacaan anak sebelum memberi izin TV.",
         accent = Peach, illustrated = true)
+    data.children.filter { it.id in vm.awaitingFirstReading }.forEach { child ->
+        child.username?.let { username ->
+            ReadingBanner(null, "Masuk di HP ${child.name}",
+                "Di HP anak, buka JagaBocil, pilih Aku anak, lalu masuk dengan username $username dan kata sandi anak.",
+                accent = Mint, icon = Icons.Outlined.People)
+        }
+    }
     if (pending.isNotEmpty()) {
         SectionTitle("Antrean pemeriksaan")
         pending.sortedBy { it.createdAt }.forEach { rec ->

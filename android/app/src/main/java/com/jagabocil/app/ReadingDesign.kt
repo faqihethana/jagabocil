@@ -125,7 +125,7 @@ internal val AppTypography = Typography(
 }
 
 @Composable internal fun TaskLink(
-    title: String, detail: String, icon: ImageVector, accent: Color = Soft, enabled: Boolean = true, onClick: () -> Unit,
+    title: String, detail: String, icon: ImageVector, accent: Color = Soft, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit,
 ) {
     Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), color = accent,
         contentColor = Ink, shape = RoundedCornerShape(20.dp)) {
@@ -135,7 +135,7 @@ internal val AppTypography = Typography(
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(detail, color = Muted, style = MaterialTheme.typography.bodyMedium)
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Forest)
+            if (trailing != null) trailing() else if (enabled) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Forest)
         }
     }
 }

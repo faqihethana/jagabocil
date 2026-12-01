@@ -17,3 +17,30 @@ internal fun readingStep(recording: Boolean, hasDraft: Boolean, history: List<Re
     history.firstOrNull { it.status == "pending" }?.let { return ReadingStep.Waiting(it) }
     return ReadingStep.Read
 }
+
+internal fun Dashboard.approvalMessage(id: String, now: Long): String {
+    val confirmed = "Bacaan disetujui."
+    val reviewed = recitations.find { it.id == id } ?: return confirmed
+    if (reviewed.taskId == null) return if (reviewed.canUse(now)) "$confirmed Izin TV siap." else confirmed
+    val child = children.find { it.id == reviewed.childId } ?: return confirmed
+    if (child.readingAssignment != "plan" || reviewed.taskCycle != child.readingCycle) return confirmed
+    val tasks = child.readingTasks.map { it.id }.toSet()
+    val approvals = recitations.filter {
+        it.childId == child.id && it.taskCycle == child.readingCycle && it.taskId in tasks &&
+            it.createdAt > now - 7L * 24 * 60 * 60 * 1000 && it.status == "approved" && it.usedAt == null
+    }
+    val count = approvals.map { it.taskId }.distinct().size
+    val remaining = tasks.size - count
+    if (remaining == 0) {
+        val last = approvals.mapNotNull { it.reviewedAt }.maxOrNull() ?: return confirmed
+        return if (last + child.unlockMinutes * 60_000L > now) "Semua tugas disetujui. Izin TV siap." else confirmed
+    }
+    // A full history page can omit earlier approvals from this child's round.
+    if (recitations.size >= 100) return confirmed
+    return taskProgress(count, tasks.size)
+}
+
+internal fun taskProgress(approved: Int, total: Int): String {
+    val progress = "$approved dari $total tugas disetujui."
+    return if (approved < total) "$progress Masih ada ${total - approved} tugas." else progress
+}
