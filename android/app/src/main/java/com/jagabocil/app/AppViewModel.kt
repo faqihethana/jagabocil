@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -67,7 +68,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun rememberWaiting(ids: Set<String>) {
         if (ids == awaitingFirstReading) return
         awaitingFirstReading = ids
-        onboarding.edit().putStringSet("waiting", ids).apply()
+        onboarding.edit { putStringSet("waiting", ids) }
     }
     var recordedFile by mutableStateOf<File?>(null); private set
     var playing by mutableStateOf<String?>(null); private set
