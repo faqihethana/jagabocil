@@ -82,7 +82,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var accountReturnScreen = "home"
     private var booksReturnScreen = "home"
     private var reviewFromNotification: String? = null
-    var screen by mutableStateOf("home")
+    private var tutorialReturnScreen = "home"
+    var screen by mutableStateOf(if (!loggedIn && !onboarding.getBoolean("tutorial-seen", false)) "tutorial" else "home")
+
+    fun openTutorial() {
+        if (screen == "tutorial" || busy || recording || recordedFile != null) return
+        tutorialReturnScreen = screen
+        screen = "tutorial"
+    }
+
+    fun closeTutorial() {
+        onboarding.edit { putBoolean("tutorial-seen", true) }
+        screen = tutorialReturnScreen
+    }
+
     val loggedIn get() = api.token.isNotEmpty()
     fun serverNow() = System.currentTimeMillis() + clockOffset
 

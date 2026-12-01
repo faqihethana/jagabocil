@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
             }
             val data = vm.dashboard
             when {
+                vm.screen == "tutorial" -> ReadingTutorial(onClose = vm::closeTutorial)
                 vm.screen == "quran" -> QuranScreen(vm.quran, vm.api, accountMenu = childAccountMenu(vm, data)) { vm.screen = "home" }
                 vm.screen == "books" -> BookLibraryScreen(vm, accountMenu = childAccountMenu(vm, data), onExit = vm::closeBooks)
                 data == null && !vm.loggedIn -> Welcome(vm)
@@ -252,6 +253,7 @@ private fun readingTaskReturn(route: String) =
                     TaskLink("Orang tua", "Atur tugas dan periksa bacaan.", Icons.Outlined.People, Mint) { role = "parent" }
                     TaskLink("Aku anak", "Masuk dan mulai membaca.", Icons.Outlined.Mic, Sky) { role = "child" }
                 }
+                TextButton(onClick = vm::openTutorial) { Text("Coba tutorial") }
                 SectionTitle("Baca tanpa masuk")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { vm.screen = "quran" }, modifier = Modifier.weight(1f)) { Text("Baca Al-Qur’an") }
@@ -325,6 +327,8 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
                         vm.openAccountSettings()
                     })
             }
+            DropdownMenuItem(text = { Text("Coba tutorial") }, enabled = !vm.busy,
+                leadingIcon = { Icon(Icons.Outlined.PlayCircle, null) }, onClick = { expanded = false; vm.openTutorial() })
             DropdownMenuItem(text = { Text("Perbarui") }, enabled = !vm.busy,
                 leadingIcon = { Icon(Icons.Outlined.Refresh, null) }, onClick = { expanded = false; vm.refresh() })
             DropdownMenuItem(text = { Text("Keluar dari akun ${data.name}") }, enabled = !vm.busy,
@@ -800,7 +804,8 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     TaskLink("TV saya", if (child.awaitsTv) "Pilih TV untuk akunmu." else "Cek sambungan atau pilih TV lain.",
         Icons.Outlined.Tv, Sky, enabled = !vm.busy, onClick = vm::openTvSetup)
     NotificationSetting(vm, parent = false)
-    Text("Setiap bacaan yang disetujui memberi satu kali izin menyalakan TV.", color = Muted)
+    Text("Setelah semua tugas disetujui, izin TV bisa dipakai satu kali.", color = Muted)
+    TextButton(onClick = vm::openTutorial) { Text("Coba tutorial") }
 }
 
 @Composable private fun Field(label: String, value: String, changed: (String) -> Unit, type: KeyboardType = KeyboardType.Text) {
