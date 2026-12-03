@@ -2,7 +2,6 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import type { Database } from './database.js';
-import { sqliteDatabase } from './sqlite.js';
 import { localRecordings, type RecordingStore } from './recordings.js';
 import { randomBytes, randomInt, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import { mkdir, writeFile, unlink } from 'node:fs/promises';
@@ -46,7 +45,7 @@ const tasksFor = (child: Child): ReadingTask[] => JSON.parse(child.reading_tasks
 const deepSeekConsent = 4;
 type GeneratedBook = { id: string; template_id: string; title: string; text: string };
 const publicStory = (book: GeneratedBook) => ({ id: book.id, templateId: book.template_id, title: book.title, text: book.text });
-type Options = { dataDir: string; database?: Database; recordings?: RecordingStore; transcribe?: Transcribe; writeStory?: WriteStory; logger?: boolean; now?: () => number; midtrans?: Midtrans };
+type Options = { dataDir: string; database: Database; recordings?: RecordingStore; transcribe?: Transcribe; writeStory?: WriteStory; logger?: boolean; now?: () => number; midtrans?: Midtrans };
 class HttpError extends Error { constructor(public statusCode: number, message: string) { super(message); } }
 const fail = (code: number, message: string): never => { throw new HttpError(code, message); };
 
@@ -76,7 +75,7 @@ export async function createApp(options: Options) {
   const dataDir = resolve(options.dataDir);
   await mkdir(join(dataDir, 'recordings'), { recursive: true, mode: 0o700 });
   await mkdir(join(dataDir, 'tmp'), { recursive: true, mode: 0o700 });
-  const db = options.database ?? sqliteDatabase(join(dataDir, 'jagabocil.sqlite'));
+  const db = options.database;
   const recordings = options.recordings ?? await localRecordings(join(dataDir, 'recordings'));
   const one = db.one, all = db.all, change = db.change;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 11 * 1024 * 1024, requestTimeout: 65_000 });
@@ -539,7 +538,7 @@ export async function createApp(options: Options) {
       app.log.error({ err: error }, 'Recording storage failed');
       return fail(503, 'Rekaman belum tersimpan. Coba kirim lagi sebentar.');
     }
-    const policyLock = db.kind === 'postgres' ? ' FOR UPDATE' : '';
+    const policyLock = ' FOR UPDATE';
     const ready = await change(`UPDATE recitations SET status='pending',ready_at=? WHERE id=? AND status='uploading'
       AND EXISTS(SELECT 1 FROM children WHERE id=? AND revision=? AND reading_cycle=?${policyLock})`, now(), id, c.id, c.revision, c.reading_cycle);
     if (!ready.changes) {

@@ -9,7 +9,6 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { FetchHttpHandler } from '@smithy/fetch-http-handler';
 import { s3Recordings, verifyPrivateS3 } from '../src/recordings.js';
 import { createApp } from '../src/app.js';
-import { sqliteDatabase } from '../src/sqlite.js';
 import { postgresDatabase } from '../src/database.js';
 import { wav, multipart } from './fixtures.js';
 
@@ -37,7 +36,9 @@ const client = new S3Client({ ...settings, credentials: { accessKeyId: 'test-acc
 const recordings = s3Recordings(settings, client);
 const root = await mkdtemp(join(tmpdir(), 'jagabocil-s3-'));
 const schema = 'jagabocil_storage_' + randomUUID().replaceAll('-', '');
-const openDb = () => process.env.TEST_DATABASE_URL ? postgresDatabase(process.env.TEST_DATABASE_URL, schema, true) : sqliteDatabase(join(root, 'jagabocil.sqlite'));
+if (!process.env.TEST_DATABASE_URL) throw Error('TEST_DATABASE_URL is required for PostgreSQL tests.');
+const testUrl = process.env.TEST_DATABASE_URL;
+const openDb = () => postgresDatabase(testUrl, schema, true);
 let database = await openDb();
 let now = Date.now();
 let app = await createApp({ dataDir: root, database, recordings, now: () => now });

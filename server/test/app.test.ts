@@ -7,7 +7,6 @@ import { createApp } from '../src/app.js';
 import { postgresDatabase } from '../src/database.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Transcribe } from '../src/deepseek.js';
-import { sqliteDatabase } from '../src/sqlite.js';
 import { isTaskSurah, quranText } from '../src/catalog.js';
 import { bookTemplates, storySchema } from '../src/book-library.js';
 
@@ -21,7 +20,10 @@ const generatedStory = {
   text: 'Di halaman rumah, Jati melihat seekor kucing duduk di bawah pohon. Ia membawa piring kecil berisi air dan meletakkannya di dekat pagar. Lalu ia duduk di bangku dan menunggu.\n\nKucing itu mendekat, minum, dan beristirahat di tempat yang teduh. Jati kembali ke rumah saat hari mulai sore.',
 };
 const schema = 'jagabocil_test_' + randomUUID().replaceAll('-', '');
-const database = process.env.TEST_DATABASE_URL ? await postgresDatabase(process.env.TEST_DATABASE_URL, schema, true) : undefined;
+if (!process.env.TEST_DATABASE_URL) throw Error('TEST_DATABASE_URL is required for PostgreSQL tests.');
+const testUrl = process.env.TEST_DATABASE_URL;
+const database = await postgresDatabase(testUrl, schema, true);
+const openTestDb = (name: string) => postgresDatabase(testUrl, schema + '_' + name, true);
 const app = await createApp({
   dataDir: root, database, now: () => now, transcribe: (...args) => transcribe(...args),
   writeStory: async template => {
@@ -255,14 +257,15 @@ test('expired pairing cannot be used and parent can revoke child devices', async
 });
 test('server without AI key allows manual mode and rejects AI activation', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jagabocil-manual-'));
-  const manual = await createApp({ dataDir: dir });
+  const manualDb = await openTestDb('manual');
+  const manual = await createApp({ dataDir: dir, database: manualDb });
   try {
     assert.equal((await manual.inject('/health')).json().aiAvailable, false);
     const token = (await manual.inject({ method: 'POST', url: '/auth/register', payload: { username: 'Ayah', password: 'kata-sandi-kuat' } })).json().token;
     const headers = { authorization: `Bearer ${token}` };
     const id = (await manual.inject({ method: 'POST', url: '/children', headers, payload: { name: 'Anak' } })).json().child.id;
     assert.equal((await manual.inject({ method: 'PUT', url: `/children/${id}/policy`, headers, payload: aiPolicy })).statusCode, 400);
-  } finally { await manual.close(); await rm(dir, { recursive: true, force: true }); }
+  } finally { await manualDb.change(`DROP SCHEMA "${schema}_manual" CASCADE`); await manual.close(); await rm(dir, { recursive: true, force: true }); }
 });
 test('legacy provider consent needs a fresh DeepSeek opt-in and still requires parent approval', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jagabocil-provider-'));
@@ -271,7 +274,8 @@ test('legacy provider consent needs a fresh DeepSeek opt-in and still requires p
     calls++;
     return 'قل هو الله أحد';
   };
-  let family = await createApp({ dataDir: dir, transcribe: providerTranscribe });
+  let familyDb = await openTestDb('provider');
+  let family = await createApp({ dataDir: dir, database: familyDb, transcribe: providerTranscribe });
   try {
     const registration = await family.inject({ method: 'POST', url: '/auth/register', payload: { username: 'Ayah', password: 'kata-sandi-kuat' } });
     const parentHeaders = { authorization: `Bearer ${registration.json().token}` };
@@ -284,11 +288,12 @@ test('legacy provider consent needs a fresh DeepSeek opt-in and still requires p
     const submit = () => family.inject({ method: 'POST', url: '/recitations', headers: { ...data.headers, ...childHeaders }, payload: data.payload });
     assert.equal((await optIn()).statusCode, 200);
     await family.close();
-    const db = sqliteDatabase(join(dir, 'jagabocil.sqlite'));
+    const db = await openTestDb('provider');
     try {
       await db.change("UPDATE children SET mode='ai',ai_consent=3 WHERE id=?", created.json().child.id);
     } finally { await db.close(); }
-    family = await createApp({ dataDir: dir, transcribe: providerTranscribe });
+    familyDb = await openTestDb('provider');
+    family = await createApp({ dataDir: dir, database: familyDb, transcribe: providerTranscribe });
     const dashboard = (await family.inject({ url: '/dashboard', headers: parentHeaders })).json();
     assert.equal(dashboard.children[0].mode, 'manual');
     assert.equal(dashboard.children[0].aiConsent, false);
@@ -305,7 +310,7 @@ test('legacy provider consent needs a fresh DeepSeek opt-in and still requires p
     assert.equal(review.statusCode, 200);
     assert.equal((await authorize()).statusCode, 200);
     assert.equal((await authorize()).statusCode, 403);
-  } finally { await family.close(); await rm(dir, { recursive: true, force: true }); }
+  } finally { await familyDb.change(`DROP SCHEMA "${schema}_provider" CASCADE`); await family.close(); await rm(dir, { recursive: true, force: true }); }
 });
 test('logout invalidates the session on the server', async () => {
   assert.equal((await request('POST', '/auth/logout', outsider)).statusCode, 200);
@@ -348,7 +353,8 @@ test('recovery requires the current password to issue and atomically invalidates
 test('expired recordings cannot be reviewed or replayed and cleanup removes their files', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jagabocil-retention-'));
   let clock = Date.now();
-  let retentionApp = await createApp({ dataDir: dir, now: () => clock });
+  let retentionDb = await openTestDb('retention');
+  let retentionApp = await createApp({ dataDir: dir, database: retentionDb, now: () => clock });
   try {
     const token = (await retentionApp.inject({ method: 'POST', url: '/auth/register', payload: { username: 'Ayah', password: 'kata-sandi-kuat' } })).json().token;
     const headers = { authorization: `Bearer ${token}` };
@@ -360,10 +366,11 @@ test('expired recordings cannot be reviewed or replayed and cleanup removes thei
     assert.equal((await retentionApp.inject({ method: 'GET', url: `/recitations/${id}/audio`, headers })).statusCode, 410);
     assert.equal((await retentionApp.inject({ method: 'POST', url: `/recitations/${id}/review`, headers, payload: { decision: 'approve' } })).statusCode, 410);
     await retentionApp.close();
-    retentionApp = await createApp({ dataDir: dir, now: () => clock });
+    retentionDb = await openTestDb('retention');
+    retentionApp = await createApp({ dataDir: dir, database: retentionDb, now: () => clock });
     assert.equal((await readdir(join(dir, 'recordings'))).length, 0);
     assert.equal((await retentionApp.inject({ method: 'GET', url: '/dashboard', headers })).json().recitations.length, 0);
-  } finally { await retentionApp.close(); await rm(dir, { recursive: true, force: true }); }
+  } finally { await retentionDb.change(`DROP SCHEMA "${schema}_retention" CASCADE`); await retentionApp.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
 test('the Quran catalog preserves the full source and downloads one surah at a time', async () => {

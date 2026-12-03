@@ -3,7 +3,7 @@ import { neon } from '@neondatabase/serverless';
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
 export interface Database {
-  kind: 'sqlite' | 'postgres';
+  kind: 'postgres';
   one<T>(sql: string, ...values: SqlValue[]): Promise<T | undefined>;
   all<T>(sql: string, ...values: SqlValue[]): Promise<T[]>;
   change(sql: string, ...values: SqlValue[]): Promise<{ changes: number }>;

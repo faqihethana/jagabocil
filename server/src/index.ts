@@ -14,9 +14,8 @@ const s3 = {
 };
 const useS3 = process.env.AUDIO_STORE === 's3';
 if (useS3) await verifyPrivateS3(s3);
-const database = process.env.DATABASE_URL
-  ? await postgresDatabase(process.env.DATABASE_URL, process.env.DATABASE_SCHEMA || 'jagabocil', process.env.DATABASE_AUTO_MIGRATE === 'true')
-  : undefined;
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for PostgreSQL.');
+const database = await postgresDatabase(process.env.DATABASE_URL, process.env.DATABASE_SCHEMA || 'jagabocil', process.env.DATABASE_AUTO_MIGRATE === 'true');
 const deepSeekKey = process.env.DEEPSEEK_API_KEY?.trim();
 
 const app = await createApp({

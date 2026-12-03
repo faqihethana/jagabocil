@@ -2,7 +2,7 @@
 
 Aplikasi Android untuk membangun kebiasaan **ngaji atau baca buku sebelum menyalakan TV**. Anak merekam bacaan, orang tua memeriksa, lalu server memberikan izin satu kali power. Antarmuka berbahasa Indonesia, dibuat dengan Kotlin dan Jetpack Compose.
 
-Stack: aplikasi Android + API Node.js 24/Fastify, dengan **Neon PostgreSQL dan S3 privat** untuk penyimpanan cloud. Mode SQLite + filesystem lokal tetap tersedia untuk pengembangan dan instalasi lama. AI bersifat opsional.
+Stack: aplikasi Android + API Node.js 24/Fastify, dengan **Neon PostgreSQL dan S3 privat** untuk penyimpanan cloud. Penyimpanan rekaman lokal tetap tersedia untuk pengembangan. AI bersifat opsional.
 
 ## Yang sudah tersedia
 
@@ -43,7 +43,7 @@ cp .env.example .env
 npm run dev
 ```
 
-API tersedia di `http://localhost:8787`. `GET /health` menampilkan jenis database, penyimpanan audio, dan penyedia AI aktif tanpa login. `.env.local` yang gitignored dapat menimpa konfigurasi `.env`. Tanpa `DATABASE_URL`, data lokal tersimpan di `server/data/`. Dengan URL, API memakai schema `jagabocil` di PostgreSQL. Lihat [setup Neon dan S3](docs/backend-storage.md).
+API tersedia di `http://localhost:8787`. `GET /health` menampilkan jenis database, penyimpanan audio, dan penyedia AI aktif tanpa login. `.env.local` yang gitignored dapat menimpa konfigurasi `.env`. Isi `DATABASE_URL` dengan PostgreSQL dan jalankan `npm run db:migrate` sebelum memulai API. Lihat [setup Neon dan S3](docs/backend-storage.md).
 
 Isi `DEEPSEEK_API_KEY` di environment server untuk mengaktifkan [DeepSeek Speech to Text](https://api-docs.deepseek.com/guides/asr/) dan pembuatan cerita. Server mengubah rekaman hingga 120 detik ke PCM WAV sebelum dikirim. JagaBocil menyimpan transkripsi privat bersama metadata rekaman. Mode manual tetap tersedia saat kunci kosong, rekaman terlalu panjang, atau transkripsi gagal. Izin AI dari penyedia sebelumnya perlu diaktifkan ulang oleh orang tua.
 
@@ -57,7 +57,7 @@ Alternatif Docker dari root repo:
 docker compose up --build -d
 ```
 
-Compose membuka port hanya pada loopback. Pasang reverse proxy HTTPS untuk pemakaian dari dua HP. Untuk cloud, isi `DATABASE_URL`, jalankan migrasi dengan URL direct, dan set `AUDIO_STORE=s3` beserta konfigurasi AWS. SQLite/audio lokal menggunakan volume `family-data` dan membutuhkan satu instance dengan disk persisten. Pada Neon/S3, disk lokal dipakai sementara oleh ffprobe; data utama tersimpan di layanan cloud. Backup, HTTPS, dan deployment hosting tetap perlu disiapkan.
+Compose membuka port hanya pada loopback. Pasang reverse proxy HTTPS untuk pemakaian dari dua HP. Untuk cloud, isi `DATABASE_URL`, jalankan migrasi dengan URL direct, dan set `AUDIO_STORE=s3` beserta konfigurasi AWS. Audio lokal menggunakan volume `family-data` dan membutuhkan satu instance dengan disk persisten. Pada Neon/S3, disk lokal dipakai sementara oleh ffprobe; data utama tersimpan di layanan cloud. Backup, HTTPS, dan deployment hosting tetap perlu disiapkan.
 
 Untuk AI pada Docker, ekspor `DEEPSEEK_API_KEY` di shell atau isi `.env` di **root repo** sebelum menjalankan Compose. File `server/.env` dipakai oleh perintah npm.
 
@@ -119,7 +119,7 @@ cd android
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-CI menjalankan suite pada SQLite dan PostgreSQL. Tes S3 memakai layanan HTTP tiruan dengan AWS SDK, tanpa key AWS sungguhan. Tes integrasi API memakai WAV sungguhan untuk memeriksa ffprobe, hak akses keluarga, pairing, persetujuan manual, izin sekali pakai/race, kedaluwarsa, pencabutan, penghapusan, dan fallback AI. Provider AI di-mock pada tes agar tidak mengirim audio atau memakai kuota. Unit test Android memeriksa status izin, kode IR, paket Wake-on-LAN, subnet Wi-Fi, framing Remote v2, kode pairing, payload Samsung/LG, dan penolakan sertifikat TV yang berbeda. Tes tidak menggantikan pengujian pada TV fisik. Migrasi database menambahkan konfigurasi Wi-Fi tanpa mengubah keluarga atau pengaturan infrared lama. GitHub Actions membangun API dan APK debug yang dapat diunduh dari artifact workflow.
+CI menjalankan suite pada PostgreSQL. Tes S3 memakai layanan HTTP tiruan dengan AWS SDK, tanpa key AWS sungguhan. Tes integrasi API memakai WAV sungguhan untuk memeriksa ffprobe, hak akses keluarga, pairing, persetujuan manual, izin sekali pakai/race, kedaluwarsa, pencabutan, penghapusan, dan fallback AI. Provider AI di-mock pada tes agar tidak mengirim audio atau memakai kuota. Unit test Android memeriksa status izin, kode IR, paket Wake-on-LAN, subnet Wi-Fi, framing Remote v2, kode pairing, payload Samsung/LG, dan penolakan sertifikat TV yang berbeda. Tes tidak menggantikan pengujian pada TV fisik. Migrasi database menambahkan konfigurasi Wi-Fi tanpa mengubah keluarga atau pengaturan infrared lama. GitHub Actions membangun API dan APK debug yang dapat diunduh dari artifact workflow.
 
 ## Struktur
 

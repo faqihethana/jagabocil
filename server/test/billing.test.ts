@@ -11,7 +11,8 @@ import { midtransSandbox } from '../src/midtrans.js';
 test('Midtrans Sandbox reconciles one checkout per family and one Plus period per verified payment', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jagabocil-billing-'));
   const schema = 'jagabocil_billing_' + randomUUID().replaceAll('-', '');
-  const database = process.env.TEST_DATABASE_URL ? await postgresDatabase(process.env.TEST_DATABASE_URL, schema, true) : undefined;
+  if (!process.env.TEST_DATABASE_URL) throw Error('TEST_DATABASE_URL is required for PostgreSQL tests.');
+  const database = await postgresDatabase(process.env.TEST_DATABASE_URL, schema, true);
   const key = 'SB-Mid-server-fake-for-tests';
   const period = 30 * 86_400_000;
   let now = Date.now();
