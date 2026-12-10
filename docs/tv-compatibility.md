@@ -24,6 +24,10 @@ Driver berikut sudah diimplementasikan dan memiliki tes format protokol/akses. *
 
 Di **TV saya**, tekan **Cek sambungan** saat TV menyala. Aplikasi mengecek sesi remote yang sudah dipairing, Wi-Fi dan MAC untuk Wake-on-LAN, atau dukungan IR 38 kHz sesuai pilihan. Izin power tetap tersedia setelah pengecekan.
 
+Saat TV menyala, buka **Panduan → TV saya → Remote TV** untuk menaikkan atau menurunkan volume, membisukan atau membunyikan suara, dan berpindah saluran. Tombol ini mengirim perintah langsung ke TV tanpa memakai izin bacaan. Untuk saluran, pilih sumber siaran TV yang mendukung pindah saluran. Jika memakai infrared, arahkan IR blaster HP ke penerima TV.
+
+Panel remote tersedia untuk profil IR Samsung/LG dan koneksi Wi-Fi Android/Google TV, Samsung Tizen, atau LG webOS yang sudah dipasangkan. Jika LG menolak perintah setelah pembaruan aplikasi, pilih **Hubungkan ulang TV** dan setujui akses di layar TV. Mode Wake-on-LAN khusus untuk menyalakan TV.
+
 Nama pengaturan wake bervariasi: Wake-on-LAN, Wake on Wireless LAN, Mobile TV On, IP Remote, atau opsi menyalakan lewat perangkat seluler. Dukungan saat TV standby berbeda dari dukungan saat TV menyala. Aplikasi tidak dapat mengaktifkan kemampuan wake yang tidak dimiliki TV.
 
 ## Batas kompatibilitas

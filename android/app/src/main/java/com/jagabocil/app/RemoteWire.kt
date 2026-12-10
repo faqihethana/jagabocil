@@ -51,7 +51,9 @@ object RemoteWire {
     }
     fun writeFrame(output: OutputStream, bytes: ByteArray) { output.write(varint(bytes.size)); output.write(bytes); output.flush() }
     fun pairing(field: Int, content: ByteArray) = number(1, 2) + number(2, 200) + bytes(field, content)
-    fun powerOn() = bytes(10, number(1, 224) + number(2, 3)) // KEYCODE_WAKEUP, SHORT
+    private fun shortPress(code: Int) = bytes(10, number(1, code) + number(2, 3))
+    fun powerOn() = shortPress(224) // KEYCODE_WAKEUP
+    fun press(key: TvRemoteKey) = shortPress(key.androidCode)
     fun secret(client: RSAPublicKey, server: RSAPublicKey, code: String): ByteArray {
         require(Regex("^[0-9a-fA-F]{6}$").matches(code)) { "Masukkan enam karakter kode dari layar Android TV." }
         fun unsigned(value: java.math.BigInteger) = value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()

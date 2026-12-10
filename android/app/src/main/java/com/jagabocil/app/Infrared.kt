@@ -4,8 +4,12 @@ import android.content.Context
 import android.hardware.ConsumerIrManager
 
 object IrCodes {
-    fun pattern(brand: String): IntArray {
-        val code = when (brand) { "samsung" -> 0xE0E040BFL; "lg" -> 0x20DF10EFL; else -> error("Profil TV belum dipilih.") }
+    fun pattern(brand: String, key: TvRemoteKey? = null): IntArray {
+        val code = when (brand) {
+            "samsung" -> key?.samsungIr ?: 0xE0E040BFL
+            "lg" -> key?.lgIr ?: 0x20DF10EFL
+            else -> error("Profil TV belum dipilih.")
+        }
         val samsung = brand == "samsung"
         val pulses = mutableListOf(if (samsung) 4500 else 9000, 4500)
         for (bit in 31 downTo 0) { pulses += 560; pulses += if ((code shr bit) and 1L == 1L) 1690 else 560 }
@@ -21,5 +25,11 @@ class Infrared(context: Context) {
         IrCodes.pattern(brand)
         check(manager?.carrierFrequencies?.any { 38_000 in it.minFrequency..it.maxFrequency } == true) { "Infrared HP ini tidak mendukung frekuensi TV 38 kHz." }
     }
-    fun power(brand: String) { check(brand); manager!!.transmit(38_000, IrCodes.pattern(brand)) }
+    fun power(brand: String) = transmit(brand, null)
+    fun send(brand: String, key: TvRemoteKey) = transmit(brand, key)
+
+    private fun transmit(brand: String, key: TvRemoteKey?) {
+        check(brand)
+        manager!!.transmit(38_000, IrCodes.pattern(brand, key))
+    }
 }

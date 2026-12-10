@@ -475,6 +475,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         try { tvRemote.finishPair(code); tvPaired = true; message = "Android TV terhubung." }
         finally { tvPairCodeNeeded = false }
     }
+    fun pressTvKey(key: TvRemoteKey) = action {
+        val data = dashboard ?: return@action
+        if (!foreground || data.role != "child" || screen != "tv-setup") return@action
+        val child = data.children.firstOrNull() ?: return@action
+        if (child.tvTransport == "infrared") {
+            withContext(Dispatchers.IO) { infrared.send(child.tvBrand, key) }
+        } else {
+            val command = tvRemote.prepareRemoteKey(child, key)
+            try {
+                check(foreground && screen == "tv-setup") { "Pengiriman tombol dibatalkan." }
+                command.send()
+            } finally {
+                withContext(Dispatchers.IO) { command.close() }
+            }
+        }
+        message = "Tombol ${key.label} dikirim."
+    }
+
     fun checkTv(c: Child) = action {
         if (c.tvTransport == "wifi") {
             tvRemote.checkConnection(c)

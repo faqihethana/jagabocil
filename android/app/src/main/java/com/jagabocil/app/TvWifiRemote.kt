@@ -37,7 +37,7 @@ import okhttp3.WebSocketListener
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 
-interface TvPowerCommand : Closeable { suspend fun send() }
+interface TvCommand : Closeable { suspend fun send() }
 
 /** Direct LAN clients. Credentials never leave this phone. Pairing never sends a power key. */
 class TvWifiRemote(context: Context, private val wifi: WifiTv) {
@@ -87,7 +87,15 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
             throw IllegalStateException("TV belum bisa dihubungi. Pastikan TV menyala dan periksa IP, Wi-Fi, serta pairing.", error)
         }
     }
-    suspend fun prepare(c: Child): TvPowerCommand {
+    suspend fun prepareRemoteKey(c: Child, key: TvRemoteKey): TvCommand {
+        require(c.tvTransport == "wifi" && c.tvPlatform != "wol") { "Wake-on-LAN hanya mendukung tombol power." }
+        try {
+            return prepareConnected(c, key)
+        } catch (error: IOException) {
+            throw IllegalStateException("TV belum bisa dihubungi. Pastikan TV menyala dan HP terhubung ke Wi-Fi TV.", error)
+        }
+    }
+    suspend fun prepare(c: Child): TvCommand {
         try { return prepareConnected(c) }
         catch (error: Exception) {
             // Wake only on an unreachable service, never after a failed identity or pairing check.
@@ -99,16 +107,16 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
                 throw error
             }
             val target = wifi.prepare(c.tvMac)
-            return object : TvPowerCommand {
+            return object : TvCommand {
                 override suspend fun send() = wifi.send(target)
                 override fun close() {}
             }
         }
     }
-    private suspend fun prepareConnected(c: Child): TvPowerCommand = withContext(Dispatchers.IO) {
+    private suspend fun prepareConnected(c: Child, key: TvRemoteKey? = null): TvCommand = withContext(Dispatchers.IO) {
         if (c.tvPlatform == "wol") {
             val target = wifi.prepare(c.tvMac)
-            return@withContext object : TvPowerCommand {
+            return@withContext object : TvCommand {
                 override suspend fun send() = wifi.send(target)
                 override fun close() {}
             }
@@ -139,23 +147,40 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
                         }
                     }
                     check(ready) { "Android TV belum siap menerima tombol." }
-                    object : TvPowerCommand {
-                        override suspend fun send() = withContext(Dispatchers.IO) { RemoteWire.writeFrame(socket.outputStream, RemoteWire.powerOn()) }
+                    object : TvCommand {
+                        override suspend fun send() = withContext(Dispatchers.IO) {
+                            val frame = if (key == null) RemoteWire.powerOn() else RemoteWire.press(key)
+                            RemoteWire.writeFrame(socket.outputStream, frame)
+                        }
                         override fun close() = socket.close()
                     }
                 } catch (error: Exception) { socket.close(); throw error }
             }
             "samsung", "lg" -> {
-                val session = connectWs(c, endpoint.first, trust, saved.optString("token"), false)
-                credentials.save(c, JSONObject().put("pin", trust.fingerprint()).put("token", session.second))
-                object : TvPowerCommand {
+                val token = saved.optString("token")
+                val session = connectWs(c, endpoint.first, trust, token, false)
+                if (session.second != token) {
+                    try {
+                        credentials.save(c, JSONObject().put("pin", trust.fingerprint()).put("token", session.second))
+                    } catch (error: Exception) {
+                        session.first.close()
+                        throw error
+                    }
+                }
+                object : TvCommand {
                     override suspend fun send() = withContext(Dispatchers.IO) {
                         session.first.resetReadTimeout()
-                        val payload = JSONObject(if (c.tvPlatform == "samsung") TvMessages.samsungPowerOn() else TvMessages.lgScreenOn())
-                        session.first.send(payload)
-                        if (c.tvPlatform == "lg") {
-                            val response = session.first.await { it.optString("id") == "power" }
-                            check(response.optString("type") == "response" && response.optJSONObject("payload")?.optBoolean("returnValue", false) == true) { "TV belum menerima permintaan layar menyala." }
+                        if (c.tvPlatform == "samsung") {
+                            val payload = if (key == null) TvMessages.samsungPowerOn() else TvMessages.samsungPress(key)
+                            session.first.send(JSONObject(payload))
+                        } else if (key == null) {
+                            session.first.lgRequest(TvMessages.lgScreenOn())
+                        } else {
+                            val muted = if (key == TvRemoteKey.Mute) {
+                                val status = session.first.lgRequest(TvMessages.lgAudioStatus())
+                                status.opt("mute") as? Boolean ?: error("TV belum memberi status suara.")
+                            } else null
+                            session.first.lgRequest(TvMessages.lgPress(key, muted))
                         }
                         session.first.drain()
                     }
@@ -276,7 +301,18 @@ private class LocalWs(private val client: OkHttpClient, request: Request, timeou
         }
         error("TV mengirim terlalu banyak pesan.")
     }
-    fun drain() { socket.close(1000, "done"); closed.await(2, TimeUnit.SECONDS); check(socket.queueSize() == 0L) { "Permintaan power belum berhasil terkirim." } }
+    fun lgRequest(message: String): JSONObject {
+        val request = JSONObject(message)
+        resetReadTimeout()
+        send(request)
+        val response = await { it.optString("id") == request.getString("id") }
+        val payload = response.optJSONObject("payload")
+        check(response.optString("type") == "response" && payload != null && payload.optBoolean("returnValue")) {
+            "LG TV menolak perintah. Periksa sumber TV atau pilih Hubungkan ulang TV untuk memperbarui izin."
+        }
+        return payload
+    }
+    fun drain() { socket.close(1000, "done"); closed.await(2, TimeUnit.SECONDS); check(socket.queueSize() == 0L) { "Perintah TV belum berhasil terkirim." } }
     override fun close() { socket.cancel(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
 }
 

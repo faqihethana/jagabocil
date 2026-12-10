@@ -739,6 +739,13 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
         if (needsLink) {
             Button(onClick = { vm.pairTv(child) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan TV") }
         } else if (!child.awaitsTv) {
+            when {
+                child.tvTransport == "wifi" && child.tvPlatform == "wol" ->
+                    Text("Wake-on-LAN hanya bisa menyalakan TV. Pilih koneksi remote Wi-Fi atau infrared untuk mengatur suara dan saluran.", color = Muted)
+                child.tvTransport == "infrared" && !vm.infrared.available ->
+                    Text("HP ini belum mendukung infrared. Pilih TV di Wi-Fi untuk memakai remote.", color = Muted)
+                else -> TvRemoteControls(vm, child.tvTransport == "infrared")
+            }
             OutlinedButton(onClick = { vm.checkTv(child) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Cek sambungan") }
             if (child.tvTransport == "wifi" && child.tvPlatform != "wol") {
                 TextButton(onClick = { vm.pairTv(child) }, enabled = !vm.busy) { Text("Hubungkan ulang TV") }
@@ -752,6 +759,28 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
         searching = false
         val mac = child.tvMac.takeIf { child.tvPlatform == tv.platform.id && child.tvHost == tv.host }.orEmpty()
         vm.saveTv(TvSettings("none", "wifi", tv.platform.id, tv.host, mac), connect = true)
+    }
+}
+
+@Composable private fun TvRemoteControls(vm: AppViewModel, infrared: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle("Remote TV")
+        Text(if (infrared) "Arahkan infrared HP ke TV yang menyala." else "Gunakan saat TV menyala.", color = Muted)
+        for (keys in listOf(
+            listOf(TvRemoteKey.VolumeDown, TvRemoteKey.VolumeUp),
+            listOf(TvRemoteKey.Mute),
+            listOf(TvRemoteKey.ChannelDown, TvRemoteKey.ChannelUp),
+        )) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (key in keys) {
+                    OutlinedButton(
+                        onClick = { vm.pressTvKey(key) },
+                        enabled = !vm.busy,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text(key.label) }
+                }
+            }
+        }
     }
 }
 
@@ -801,7 +830,7 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
 @Composable private fun Guide(vm: AppViewModel, data: Dashboard) {
     val child = data.children.firstOrNull() ?: return
     ReadingBanner(null, "Panduan HP dan TV", "Kelola sambungan dan pemberitahuan.", Butter, Icons.Outlined.Tv)
-    TaskLink("TV saya", if (child.awaitsTv) "Pilih TV untuk akunmu." else "Cek sambungan atau pilih TV lain.",
+    TaskLink("TV saya", if (child.awaitsTv) "Pilih TV untuk akunmu." else "Buka remote atau atur sambungan TV.",
         Icons.Outlined.Tv, Sky, enabled = !vm.busy, onClick = vm::openTvSetup)
     NotificationSetting(vm, parent = false)
     Text("Setelah semua tugas disetujui, izin TV bisa dipakai satu kali.", color = Muted)
