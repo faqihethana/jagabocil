@@ -7,14 +7,18 @@ Stack: aplikasi Android + API Node.js 24/Fastify, dengan **Neon PostgreSQL dan S
 ## Yang sudah tersedia
 
 - Orang tua membuat akun anak dari menu **Keluarga**. Anak masuk dengan username dan kata sandinya sendiri. Username baru terdiri dari 3–32 karakter, dengan kata sandi minimal 4 karakter.
+- Orang tua bisa membuka **Keluarga → pilih profil anak → Hapus profil anak**. Konfirmasi menghapus akun, tugas, rekaman, dan cerita AI anak, serta mencabut sesi dan izin TV.
+- Satu HP bisa menyimpan akun orang tua dan anak. Buka **Menu akun → Ganti akun → Tambah akun**. Pilih akun dan masuk dengan kata sandi, atau aktifkan **Menu akun → Login biometrik** pada akun yang ingin dibuka dengan biometrik Android.
 - Orang tua membuka **Beranda → Atur bacaan** untuk menyiapkan sampai 10 tugas. Satu daftar bisa berisi surah Juz 30 penuh, satu ayat atau rentang ayat, cerita dari **Rak Buku**, dan teks sendiri. Anak mengerjakan tugas dari Beranda dalam urutan bebas. Daftar kosong memberi anak pilihan bacaan sendiri.
 - **Rak Buku** menyediakan 24 cerita pendek dalam tema hewan, alam, sehari-hari, dan persahabatan. Cerita bawaan bisa dibuka tanpa login atau internet. Anak yang sudah masuk bisa membuat satu versi AI per template. Versi tersebut disimpan di akun anak dan bisa dipakai untuk tugas baca.
 - Menu **Al-Qur’an** dapat dibuka sebelum masuk. Juz 30 ikut di dalam APK. Untuk 77 surah lainnya, pilih surah dan tekan **Unduh surah**. Teks yang sudah diunduh tersimpan per HP dan dapat dibaca lagi tanpa internet.
 - **Manual:** salinan audio masuk ke akun orang tua. Orang tua mendengar, menyetujui, atau meminta ulang dari HP lain.
 - Notifikasi Android untuk rekaman baru dan hasil review. Aktifkan di **Menu akun → Pengaturan akun** pada HP orang tua dan di **Panduan** pada HP anak. Aplikasi memeriksa saat dibuka dan memakai pekerjaan berkala saat di latar belakang. Android menjadwalkan pekerjaan tersebut dengan interval minimal 15 menit dan bisa menundanya.
 - Kode pemulihan sekali pakai tanpa email. Orang tua membuat kode di **Pengaturan akun → Pemulihan akun** dengan kata sandi saat ini. Simpan kode saat ditampilkan. Untuk menggunakannya, pilih **Lupa kata sandi?** di layar masuk. Setelah berhasil, sesi lama akun orang tua berakhir dan perangkat anak tetap terhubung.
-- Jika **Bantuan AI** aktif, orang tua mendapat transkripsi dan perkiraan kemiripan kata dengan teks surah atau cerita. Transkripsi ngaji memakai harakat dari teks surah pada kata yang cocok. Orang tua mengizinkan pengiriman audio dan penyimpanan transkripsi, lalu memutuskan hasil bacaan.
+- Semua bacaan, termasuk rekaman singkat, diperiksa orang tua. Toggle **Bantuan AI** mengizinkan pengiriman audio dan penyimpanan transkripsi serta perkiraan kemiripan kata dengan teks surah atau cerita. Transkripsi ngaji memakai harakat dari teks surah pada kata yang cocok.
 - Setelah semua tugas disetujui, izin TV berlaku 1–60 menit dan hanya bisa dipakai sekali. Jika izin dipakai atau kedaluwarsa, daftar tugas siap dikerjakan lagi. Mengganti tugas atau aturan, mencabut perangkat, atau menghapus rekaman terkait membatalkan izin yang belum dipakai.
+- Orang tua bisa memilih **Keluarga → profil anak → Pemeriksaan dan izin TV → Batasi waktu nonton** untuk menetapkan 1–240 menit. Timer dimulai saat HP mengirim perintah nyalakan ke Android TV, Samsung Tizen, atau LG webOS melalui Wi-Fi. HP perlu izin **Alarm & pengingat** jika diminta dan harus tetap terhubung ke Wi-Fi TV saat waktunya habis.
+- Buka **Keluarga → profil anak → Remote TV orang tua** untuk mengontrol power, navigasi, input, volume, saluran, dan pemutaran dari HP orang tua. Untuk Wi-Fi, lakukan pairing di HP yang dipakai sebagai remote.
 - Dua metode koneksi: **infrared** Samsung/LG 38 kHz atau **Wi-Fi lokal**. Pilihan platform Wi-Fi: Android TV/Google TV (Remote Service v2), Samsung Tizen (WSS), LG webOS (SSAP/WSS), dan Wake-on-LAN. Driver jaringan masih perlu pengujian pada TV fisik; lihat [matriks kompatibilitas](docs/tv-compatibility.md).
 - Riwayat, pemutaran audio privat, penghapusan oleh orang tua, dan pencabutan sesi anak. Antrean orang tua dan status bacaan yang menunggu diperbarui di belakang layar saat tampilan terkait aktif.
 
@@ -28,7 +32,7 @@ Saat TV menyala, anak bisa membuka **Panduan → TV saya → Remote TV** untuk m
 
 **Wi-Fi:** anak memilih TV dari **TV saya → Cari TV di Wi-Fi** atau mengisi platform dan IP lokal di **Opsi TV lainnya**. Pairing dilakukan di HP yang menjadi remote. Android/Google TV memakai kode di layar, Samsung/LG memakai persetujuan registrasi TV. HP dan TV memakai subnet IPv4 privat yang sama. Mode Wake-on-LAN menggunakan MAC jaringan TV.
 
-Menyalakan dari standby bergantung pada kemampuan dan pengaturan model TV. Isi MAC opsional untuk mencoba Wake-on-LAN ketika layanan remote TV yang sudah dipairing tidak dapat dihubungi. Tidak ada jaminan semua model/firmware dapat dibangunkan. LG SSAP `turnOnScreen` menyalakan layar saat layanan TV masih aktif; membangunkan TV dari standby penuh perlu wake jaringan yang didukung. Wi-Fi mengirim permintaan nyalakan; tidak otomatis mematikan TV setelah durasi tertentu. Izin yang sudah dikonsumsi tidak dipulihkan jika pengiriman selanjutnya gagal atau TV tidak merespons.
+Menyalakan dari standby bergantung pada kemampuan dan pengaturan model TV. Isi MAC opsional untuk mencoba Wake-on-LAN ketika layanan remote TV yang sudah dipairing tidak dapat dihubungi. LG SSAP `turnOnScreen` menyalakan layar saat layanan TV masih aktif; membangunkan TV dari standby penuh perlu wake jaringan yang didukung. Izin yang sudah dikonsumsi tidak dipulihkan jika pengiriman selanjutnya gagal atau TV tidak merespons.
 
 Detail port, pairing, batas kompatibilitas, dan langkah uji perangkat ada di [panduan TV](docs/tv-compatibility.md).
 
@@ -74,14 +78,14 @@ cd android
 
 APK debug: `android/app/build/outputs/apk/debug/app-debug.apk`. Minimum Android 8.0 (API 26). Build release membutuhkan signing key milikmu; key tidak disimpan dalam repo.
 
-1. Buka APK pada emulator atau HP. Aplikasi otomatis terhubung ke `https://jagabocil.onrender.com`. Daftar tugas dan pilihan ayat memerlukan aplikasi dan API terbaru serta schema PostgreSQL versi 9.
+1. Buka APK pada emulator atau HP. Aplikasi otomatis terhubung ke `https://jagabocil.onrender.com`. Fitur timer TV memerlukan aplikasi dan API terbaru serta schema PostgreSQL versi 11.
 2. Masuk sebagai **Orang tua** dan buat akun anak. Untuk profil lama, buka **Keluarga → Siapkan login anak** agar profil dan riwayat tetap dipakai.
 3. Di HP orang tua, ketuk **Atur bacaan** di Beranda. Pilih **Ngaji** atau **Baca buku**, tentukan bacaannya, lalu ketuk **Simpan tugas**.
 4. Di HP anak, masuk lewat **Aku anak**. Bacaan dari orang tua langsung tampil di Beranda. Jika orang tua mengaktifkan **Anak pilih sendiri**, anak bisa memilih surah atau memakai cerita dari Rak Buku dengan tombol **Pakai untuk izin TV**. Rekam, dengarkan bila perlu, lalu pilih **Kirim bacaan**.
 5. Di HP orang tua, buka bacaan dari antrean **Beranda** atau notifikasi. Baca transkripsi atau putar audio, lalu pilih **Setujui** atau **Minta ulang**.
 6. Di HP anak, pilih perangkat dari **TV saya → Cari TV di Wi-Fi**. Ikuti petunjuk di layar TV bila diminta. Anak juga bisa mengatur TV sebelum mengirim bacaan. Setelah rekaman disetujui, tombol **Nyalakan TV** menggunakan izin satu kali.
 
-Akun yang sama bisa digunakan di dua HP untuk menguji antrean orang tua. Satu instalasi menyimpan satu sesi. Setelah login anak disiapkan atau diganti, masuk kembali di HP anak. Distribusi Play Store belum tersedia.
+Akun yang sama bisa digunakan di dua HP untuk menguji antrean orang tua. Pada satu HP bersama, notifikasi mengikuti akun yang sedang dipakai. Setelah login anak disiapkan atau diganti, masuk kembali dengan kata sandi baru. Distribusi Play Store belum tersedia.
 
 Akun dari versi lama dapat memasukkan pengenal masuk yang sebelumnya mereka pakai ke kolom Username. Nama tampilan dan kata sandi akun lama tetap bisa digunakan.
 
@@ -95,7 +99,7 @@ Build debug menampilkan **Keluarga → JagaBocil Plus Sandbox** untuk akun orang
 
 ## Privasi dan akses
 
-Password di-hash dengan scrypt + salt. Token acak disimpan dalam bentuk hash di server, berlaku 30 hari, dan dienkripsi dengan Android Keystore di HP. API audio memerlukan autentikasi dan pemeriksaan kepemilikan keluarga. S3 hanya menggunakan prefix `jagabocil/`, enkripsi SSE-S3, dan respons audio melalui API keluarga; tidak ada URL publik rekaman. Saat startup mode S3, server memakai probe tanpa data anak pada prefix rekaman untuk memeriksa penolakan akses anonim sebelum menerima upload. Upload M4A/WAV dibatasi 10 MB. Durasi maksimal 180 detik untuk surah hingga 20 ayat dan 480 detik untuk surah yang lebih panjang. Server memeriksa durasi berkas menggunakan ffprobe.
+Password di-hash dengan scrypt + salt. Token acak disimpan dalam bentuk hash di server, berlaku 30 hari, dan dienkripsi dengan Android Keystore di HP. Login biometrik menyimpan token dalam kunci per akun yang memerlukan autentikasi biometrik kuat. Notifikasi untuk akun biometrik bisa memeriksa pembaruan saat sesi terbuka di proses aplikasi. API audio memerlukan autentikasi dan pemeriksaan kepemilikan keluarga. S3 hanya menggunakan prefix `jagabocil/`, enkripsi SSE-S3, dan respons audio melalui API keluarga; tidak ada URL publik rekaman. Saat startup mode S3, server memakai probe tanpa data anak pada prefix rekaman untuk memeriksa penolakan akses anonim sebelum menerima upload. Upload M4A/WAV dibatasi 10 MB. Durasi maksimal 180 detik untuk surah hingga 20 ayat dan 480 detik untuk surah yang lebih panjang. Server memeriksa durasi berkas menggunakan ffprobe.
 
 Kode pemulihan memiliki entropi 128 bit, disimpan sebagai hash, dan dikonsumsi atomik saat dipakai. Membuat kode baru membatalkan kode sebelumnya. Pemberitahuan Android hanya menyertakan status umum tanpa nama anak atau isi rekaman.
 

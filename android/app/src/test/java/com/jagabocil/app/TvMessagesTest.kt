@@ -22,7 +22,7 @@ class TvMessagesTest {
         assertEquals("PROMPT", fresh.getValue("pairingType").jsonPrimitive.content)
         val saved = Json.parseToJsonElement(TvMessages.lgRegister("test-local-key")).jsonObject.getValue("payload").jsonObject
         assertEquals("test-local-key", saved.getValue("client-key").jsonPrimitive.content)
-        assertEquals(setOf("CONTROL_POWER", "CONTROL_TV_SCREEN", "CONTROL_AUDIO", "CONTROL_INPUT_TV"), saved.getValue("manifest").jsonObject.getValue("permissions").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("CONTROL_POWER", "CONTROL_TV_SCREEN", "CONTROL_AUDIO", "CONTROL_INPUT_TV", "CONTROL_INPUT_JOYSTICK", "CONTROL_MOUSE_AND_KEYBOARD"), saved.getValue("manifest").jsonObject.getValue("permissions").jsonArray.map { it.jsonPrimitive.content }.toSet())
     }
 
     @Test fun everydayKeysEncodeDistinctCommandsAcrossTransports() {
@@ -54,5 +54,31 @@ class TvMessagesTest {
             assertEquals(!muted, message.getValue("payload").jsonObject.getValue("mute").jsonPrimitive.boolean)
         }
         assertTrue(runCatching { TvMessages.lgPress(TvRemoteKey.Mute) }.isFailure)
+    }
+
+    @Test fun shutdownUsesDiscreteCommandsAndTheWatchDeadlineUsesElapsedTime() {
+        val frame = RemoteWire.fields(RemoteWire.fields(RemoteWire.powerOff()).getValue(10))
+        assertEquals(223, RemoteWire.int(frame, 1))
+        val samsung = Json.parseToJsonElement(TvMessages.samsungPowerOff()).jsonObject
+        assertEquals("KEY_POWEROFF", samsung.getValue("params").jsonObject.getValue("DataOfCmd").jsonPrimitive.content)
+        assertEquals("ssap://system/turnOff", Json.parseToJsonElement(TvMessages.lgPowerOff()).jsonObject.getValue("uri").jsonPrimitive.content)
+        assertTrue(supportsTvWatchTimer("wifi", "lg"))
+        assertFalse(supportsTvWatchTimer("infrared", "lg"))
+        assertFalse(supportsTvWatchTimer("wifi", "wol"))
+
+        val timer = TvOffTimer("id", "lg", "192.168.0.3", dueElapsed = 30_000, dueWall = 90_000, bootCount = 3)
+        assertEquals(20_000L, timer.remaining(3, elapsed = 10_000, wall = 100_000))
+        assertEquals(15_000L, timer.remaining(4, elapsed = 1_000, wall = 75_000))
+    }
+
+    @Test fun lgParentNavigationUsesThePairedHostsSecureButtonSocket() {
+        assertEquals("type:button\nname:UP\n\n", TvMessages.lgButton(TvRemoteKey.Up))
+        assertEquals("type:button\nname:7\n\n", TvMessages.lgButton(TvRemoteKey.Seven))
+        val host = "192.168.0.3"
+        assertEquals("https://$host:3001/resources/socket?key=test",
+            TvMessages.lgSecureButtonUrl(host, "ws://$host:3000/resources/socket?key=test").toString())
+        for (invalid in listOf("ws://192.168.0.4:3000/resources/socket", "wss://$host:3001/other", "ws://$host:80/resources/socket")) {
+            assertTrue(runCatching { TvMessages.lgSecureButtonUrl(host, invalid) }.isFailure)
+        }
     }
 }

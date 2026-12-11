@@ -28,6 +28,14 @@ Saat TV menyala, buka **Panduan → TV saya → Remote TV** untuk menaikkan atau
 
 Panel remote tersedia untuk profil IR Samsung/LG dan koneksi Wi-Fi Android/Google TV, Samsung Tizen, atau LG webOS yang sudah dipasangkan. Jika LG menolak perintah setelah pembaruan aplikasi, pilih **Hubungkan ulang TV** dan setujui akses di layar TV. Mode Wake-on-LAN khusus untuk menyalakan TV.
 
+Remote orang tua di **Keluarga → profil anak → Remote TV orang tua** menambahkan power, tombol arah dan OK, kembali, Home, menu, sumber, angka, pemutaran, dan tombol warna untuk model yang mendukungnya. Untuk LG webOS, tombol navigasi memakai soket input yang dikembalikan TV dan tetap memeriksa identitas TLS yang dipasangkan.
+
+## Timer mati otomatis
+
+Atur **Batasi waktu nonton** di **Keluarga → profil anak → Pemeriksaan dan izin TV**. Batas tersedia pada remote Wi-Fi Android/Google TV (`KEYCODE_SLEEP`), Samsung Tizen (`KEY_POWEROFF`), dan LG webOS (`system/turnOff`). IR memakai power toggle, sedangkan Wake-on-LAN hanya bisa membangunkan TV.
+
+HP yang mengirim perintah nyalakan menjadwalkan alarm satu kali. Menyalakan lagi dari HP itu saat timer masih berjalan memakai sisa waktu yang sama. Timer bertahan saat layar HP mati atau akun diganti. Aplikasi menjadwalkannya kembali setelah HP menyala ulang jika waktunya masih relevan. HP harus tetap bisa menjangkau TV melalui Wi-Fi. Jika Wi-Fi terputus, aplikasi mencoba ulang sebentar dan dapat menampilkan notifikasi kegagalan bila izin notifikasi aktif. Penundaan sistem, penghentian paksa aplikasi, dan perbedaan model TV bisa memengaruhi ketepatan waktu.
+
 Nama pengaturan wake bervariasi: Wake-on-LAN, Wake on Wireless LAN, Mobile TV On, IP Remote, atau opsi menyalakan lewat perangkat seluler. Dukungan saat TV standby berbeda dari dukungan saat TV menyala. Aplikasi tidak dapat mengaktifkan kemampuan wake yang tidak dimiliki TV.
 
 ## Batas kompatibilitas
@@ -46,7 +54,7 @@ Server menyimpan pilihan TV pada profil anak dan memasukkannya ke izin power. Ap
 
 Token Samsung, client key LG, dan pin identitas TV disimpan terenkripsi dengan Android Keystore di HP. Identitas pertama didaftarkan melalui pairing lokal (trust on first use), lalu public key sertifikat diperiksa pada koneksi berikutnya. Android TV menggunakan sertifikat klien dari Android Keystore dan challenge kode di layar. Tidak ada pematian pemeriksaan TLS secara global untuk API aplikasi.
 
-Jika identitas TV berubah, hubungkan ulang melalui pairing di layar. Logout menghapus kredensial pairing lokal yang disimpan aplikasi; daftar remote yang diizinkan pada TV dapat dikelola dari pengaturan TV. Mengganti aturan atau mencabut perangkat anak juga mencabut izin ngaji yang belum digunakan.
+Jika identitas TV berubah, hubungkan ulang melalui pairing di layar. Ganti akun mempertahankan pairing per profil di HP. Keluar dari akun anak menghapus pairing profil itu. Timer yang sudah berjalan menyimpan kredensial terenkripsi sampai pekerjaan mati selesai atau kedaluwarsa. Mengganti aturan atau mencabut perangkat anak juga mencabut izin ngaji yang belum digunakan.
 
 ## Uji yang masih harus dilakukan pada perangkat
 
@@ -55,6 +63,7 @@ Jika identitas TV berubah, hubungkan ulang melalui pairing di layar. Logout meng
 - HP tanpa IR blaster menggunakan Wi-Fi; HP dengan IR mengirim kode ke model yang sesuai.
 - IP TV berubah, Wi-Fi HP terputus/berpindah, router melakukan client isolation, dan identitas TV berbeda.
 - Rekaman pending/ditolak/kedaluwarsa tidak mengirim power; satu izin tidak dapat dipakai dua kali.
+- Timer saat layar HP terkunci, Wi-Fi terputus sementara, dan tombol mati pada tiap platform. Uji navigasi, input, dan media dari remote orang tua.
 
 ## Referensi protokol
 
