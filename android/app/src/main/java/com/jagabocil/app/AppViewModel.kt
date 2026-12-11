@@ -95,6 +95,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var selectedTaskId by mutableStateOf<String?>(null)
     internal var generatedStories by mutableStateOf<Map<String, Story>>(emptyMap()); private set
     var tvPaired by mutableStateOf(false); private set
+    var tvPairError by mutableStateOf<String?>(null); private set
     private var tvReturnScreen = "home"
     private var profileRemoteReturnScreen = "home"
     private var accountReturnScreen = "home"
@@ -167,6 +168,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         generatedStories = emptyMap()
         loadedStoryOwner = null
         tvPaired = false
+        tvPairError = null
         parentTvSettings = null
         tvReturnScreen = "home"
         profileRemoteReturnScreen = "home"
@@ -621,6 +623,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openTvSetup() {
         if (busy || recording || recordedFile != null) return
+        tvPairError = null
         tvReturnScreen = screen
         screen = "tv-setup"
     }
@@ -632,8 +635,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal fun saveTv(settings: TvSettings, connect: Boolean = false) = action {
         cancelTvPair()
-        val child = api.json.decodeFromString<UpdatedChild>(api.request("/child/tv", "PUT",
-            api.json.encodeToString(settings).toRequestBody("application/json".toMediaType()))).child
+        tvPairError = null
+        val selected = dashboard?.children?.singleOrNull()
+        val child = if (selected != null && selected.tvTarget().settings == settings) {
+            selected
+        } else {
+            val body = api.json.encodeToString(settings).toRequestBody("application/json".toMediaType())
+            api.json.decodeFromString<UpdatedChild>(api.request("/child/tv", "PUT", body)).child
+        }
         dashboard = dashboard?.copy(children = listOf(child))
         val target = child.tvTarget()
         tvPaired = tvRemote.paired(target)
@@ -643,8 +652,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pairTv(c: Child) = action { connectTv(c.tvTarget()) }
     private suspend fun connectTv(target: TvTarget) {
-        message = "Nyalakan TV dan setujui JagaBocil pada layar TV jika diminta."
-        val paired = try { tvRemote.pair(target) } catch (error: java.io.IOException) { throw IllegalStateException("TV belum bisa dihubungi. Nyalakan TV, pastikan HP dan TV memakai Wi-Fi yang sama, lalu coba lagi.", error) }
+        message = if (target.settings.tvPlatform == "androidtv") "Meminta kode dari TV…"
+            else "Nyalakan TV dan setujui JagaBocil pada layar TV jika diminta."
+        tvPairError = null
+        val paired = try {
+            tvRemote.pair(target)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val detail = if (error is java.io.IOException) "Layanan remote di ${target.settings.tvHost} belum menjawab."
+                else error.message ?: "TV belum berhasil dipasangkan."
+            if (screen == "tv-setup" && !tvPaired) {
+                message = null
+                tvPairError = detail
+            } else {
+                message = detail
+            }
+            return
+        }
         if (!foreground) { cancelTvPair(); return }
         tvPairCodeNeeded = !paired
         if (paired) { tvPaired = true; message = "TV terhubung ke HP ini." }

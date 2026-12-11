@@ -847,12 +847,14 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
         }
         val detail = when {
             child.awaitsTv -> "Nyalakan TV, lalu sambungkan HP dan TV ke Wi-Fi yang sama."
-            needsLink -> "Nyalakan TV dan ikuti petunjuk di layarnya untuk menghubungkan HP ini."
+            needsLink && child.tvPlatform == "androidtv" -> "Android / Google TV · ${child.tvHost}\nTekan Hubungkan TV, lalu masukkan kode enam karakter yang muncul di layar TV."
+            needsLink -> "TV · ${child.tvHost}\nTekan Hubungkan TV, lalu setujui permintaan di layar TV."
             child.tvTransport == "wifi" -> "Pilihan Wi-Fi tersimpan di akunmu."
             else -> "Profil infrared ${child.tvBrand.uppercase()} tersimpan di akunmu."
         }
         ReadingBanner(null, if (child.awaitsTv) "Pilih TV" else "Sambungan TV", detail, Sky, Icons.Outlined.Tv)
         if (needsLink) {
+            vm.tvPairError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(onClick = { vm.pairTv(child) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan TV") }
         } else if (!child.awaitsTv) {
             when {

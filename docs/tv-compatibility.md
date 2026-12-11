@@ -22,6 +22,8 @@ Driver berikut sudah diimplementasikan dan memiliki tes format protokol/akses. *
 6. Nyalakan TV memakai remote fisik dan ikuti petunjuk **Hubungkan TV** di HP anak. Untuk Google TV, masukkan kode di layar. Untuk Samsung/LG, setujui permintaan akses.
 7. Rekam ngaji, tunggu persetujuan, lalu gunakan tombol power. Backend untuk ngaji tetap harus dapat diakses; perintah TV dikirim langsung dari HP ke TV melalui jaringan lokal.
 
+Jika Coocaa terdeteksi sebagai **Android TV / Google TV** dan kode belum muncul, lihat pesan di atas tombol **Hubungkan TV**. Bila layanan pairing di port 6467 belum bisa dijangkau, periksa **Android TV Remote Service** pada pengaturan aplikasi sistem TV dan akses antarperangkat pada Wi-Fi rumah. Bila sambungan aman gagal, perbarui layanan itu melalui Play Store TV dan coba lagi. Pilih **Hubungkan TV** untuk mencoba ulang selama TV menyala. Mencoba pairing tidak memakai izin bacaan yang sudah disetujui.
+
 Di **TV saya**, tekan **Cek sambungan** saat TV menyala. Aplikasi mengecek sesi remote yang sudah dipairing, Wi-Fi dan MAC untuk Wake-on-LAN, atau dukungan IR 38 kHz sesuai pilihan. Izin power tetap tersedia setelah pengecekan.
 
 Saat TV menyala, buka **Panduan → TV saya → Remote TV** untuk menaikkan atau menurunkan volume, membisukan atau membunyikan suara, dan berpindah saluran. Tombol ini mengirim perintah langsung ke TV tanpa memakai izin bacaan. Untuk saluran, pilih sumber siaran TV yang mendukung pindah saluran. Jika memakai infrared, arahkan IR blaster HP ke penerima TV.
