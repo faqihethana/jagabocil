@@ -45,7 +45,6 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
     private var pending: GooglePair? = null
     fun paired(c: Child) = c.tvPlatform == "wol" || credentials.get(c) != null
     fun forget(c: Child) { cancelPair(); credentials.forget(c) }
-    fun clear() { cancelPair(); credentials.clear() }
     fun cancelPair() {
         val previous = pending; pending = null
         if (previous != null) kotlin.concurrent.thread(isDaemon = true, name = "tv-pair-close") { runCatching { previous.socket.close() } }
@@ -58,7 +57,7 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
             "androidtv" -> { pending = startGoogle(c, endpoint); false }
             "samsung", "lg" -> {
                 val pin = LocalTvTrust(null)
-                connectWs(c, endpoint.first, pin, null, true).use { session ->
+                connectWs(c.tvHost, c.tvPlatform, endpoint.first, pin, null, true).use { session ->
                     val token = session.second
                     credentials.save(c, JSONObject().put("pin", pin.fingerprint()).put("token", token))
                 }
@@ -113,18 +112,32 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
             }
         }
     }
-    private suspend fun prepareConnected(c: Child, key: TvRemoteKey? = null): TvCommand = withContext(Dispatchers.IO) {
+    internal fun pairedCredential(c: Child): JSONObject = credentials.get(c) ?: error("Hubungkan TV di HP ini dulu.")
+
+    internal suspend fun turnOff(platform: String, host: String, saved: JSONObject) {
+        require(supportsTvWatchTimer("wifi", platform)) { "TV ini belum mendukung mati otomatis." }
+        connectPaired(host, platform, saved, turnOff = true).use { it.send() }
+    }
+
+    private suspend fun prepareConnected(c: Child, key: TvRemoteKey? = null): TvCommand {
         if (c.tvPlatform == "wol") {
             val target = wifi.prepare(c.tvMac)
-            return@withContext object : TvCommand {
+            return object : TvCommand {
                 override suspend fun send() = wifi.send(target)
                 override fun close() {}
             }
         }
         val saved = credentials.get(c) ?: error("Hubungkan TV di HP ini dulu. Nyalakan TV dengan remote fisik untuk pairing.")
-        val endpoint = wifi.endpoint(c.tvHost)
+        return connectPaired(c.tvHost, c.tvPlatform, saved, key) { credentials.save(c, it) }
+    }
+
+    private suspend fun connectPaired(
+        host: String, platform: String, saved: JSONObject, key: TvRemoteKey? = null,
+        turnOff: Boolean = false, saveUpdated: ((JSONObject) -> Unit)? = null,
+    ): TvCommand = withContext(Dispatchers.IO) {
+        val endpoint = wifi.endpoint(host)
         val trust = LocalTvTrust(saved.getString("pin"))
-        when (c.tvPlatform) {
+        when (platform) {
             "androidtv" -> {
                 val socket = connectTls(endpoint, 6466, trust, true)
                 try {
@@ -149,7 +162,11 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
                     check(ready) { "Android TV belum siap menerima tombol." }
                     object : TvCommand {
                         override suspend fun send() = withContext(Dispatchers.IO) {
-                            val frame = if (key == null) RemoteWire.powerOn() else RemoteWire.press(key)
+                            val frame = when {
+                                turnOff -> RemoteWire.powerOff()
+                                key != null -> RemoteWire.press(key)
+                                else -> RemoteWire.powerOn()
+                            }
                             RemoteWire.writeFrame(socket.outputStream, frame)
                         }
                         override fun close() = socket.close()
@@ -158,10 +175,10 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
             }
             "samsung", "lg" -> {
                 val token = saved.optString("token")
-                val session = connectWs(c, endpoint.first, trust, token, false)
-                if (session.second != token) {
+                val session = connectWs(host, platform, endpoint.first, trust, token, false)
+                if (session.second != token && saveUpdated != null) {
                     try {
-                        credentials.save(c, JSONObject().put("pin", trust.fingerprint()).put("token", session.second))
+                        saveUpdated(JSONObject().put("pin", trust.fingerprint()).put("token", session.second))
                     } catch (error: Exception) {
                         session.first.close()
                         throw error
@@ -170,11 +187,27 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
                 object : TvCommand {
                     override suspend fun send() = withContext(Dispatchers.IO) {
                         session.first.resetReadTimeout()
-                        if (c.tvPlatform == "samsung") {
-                            val payload = if (key == null) TvMessages.samsungPowerOn() else TvMessages.samsungPress(key)
+                        if (platform == "samsung") {
+                            val payload = when {
+                                turnOff -> TvMessages.samsungPowerOff()
+                                key != null -> TvMessages.samsungPress(key)
+                                else -> TvMessages.samsungPowerOn()
+                            }
                             session.first.send(JSONObject(payload))
+                        } else if (turnOff) {
+                            // webOS can disconnect before replying when it enters standby.
+                            session.first.send(JSONObject(TvMessages.lgPowerOff()))
                         } else if (key == null) {
                             session.first.lgRequest(TvMessages.lgScreenOn())
+                        } else if (key.lgButton != null) {
+                            val response = session.first.lgRequest(TvMessages.lgGetButtonSocket())
+                            val url = TvMessages.lgSecureButtonUrl(host, response.getString("socketPath"))
+                            val client = localWsClient(host, endpoint.first, trust)
+                            LocalWs(client, Request.Builder().url(url).build(), 8000).use { pointer ->
+                                pointer.awaitOpen()
+                                pointer.sendText(TvMessages.lgButton(key))
+                                pointer.drain()
+                            }
                         } else {
                             val muted = if (key == TvRemoteKey.Mute) {
                                 val status = session.first.lgRequest(TvMessages.lgAudioStatus())
@@ -236,17 +269,19 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
             catch (error: Exception) { socket.close(); throw error }
         } catch (error: Exception) { plain.close(); throw error }
     }
-    private fun connectWs(c: Child, network: Network, trust: LocalTvTrust, token: String?, pairing: Boolean): Pair<LocalWs, String> {
-        val samsung = c.tvPlatform == "samsung"
-        val url = (if (samsung) "https://${c.tvHost}:8002/api/v2/channels/samsung.remote.control" else "https://${c.tvHost}:3001/").toHttpUrl().newBuilder()
+    private fun localWsClient(host: String, network: Network, trust: LocalTvTrust) =
+        OkHttpClient.Builder().socketFactory(network.socketFactory).sslSocketFactory(ssl(trust, false).socketFactory, trust)
+            .hostnameVerifier { name, _ -> name == host }.proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
+
+    private fun connectWs(host: String, platform: String, network: Network, trust: LocalTvTrust, token: String?, pairing: Boolean): Pair<LocalWs, String> {
+        val samsung = platform == "samsung"
+        val url = (if (samsung) "https://$host:8002/api/v2/channels/samsung.remote.control" else "https://$host:3001/").toHttpUrl().newBuilder()
         if (samsung) {
             url.addQueryParameter("name", Base64.encodeToString("JagaBocil".toByteArray(), Base64.NO_WRAP))
             if (!token.isNullOrEmpty()) url.addQueryParameter("token", token)
         }
-        val client = OkHttpClient.Builder().socketFactory(network.socketFactory).sslSocketFactory(ssl(trust, false).socketFactory, trust)
-            .hostnameVerifier { host, _ -> host == c.tvHost }.proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
-            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
-        val ws = LocalWs(client, Request.Builder().url(url.build()).build(), if (pairing) 45_000 else 8000)
+        val ws = LocalWs(localWsClient(host, network, trust), Request.Builder().url(url.build()).build(), if (pairing) 45_000 else 8000)
         try {
             if (!samsung) {
                 ws.send(JSONObject(TvMessages.lgRegister(token)))
@@ -279,18 +314,27 @@ internal class LocalTvTrust(private val expected: String?) : X509TrustManager {
 private class LocalWs(private val client: OkHttpClient, request: Request, timeout: Long) : Closeable {
     private val messages = ArrayBlockingQueue<Result<JSONObject>>(32)
     private val closed = CountDownLatch(1)
+    private val opened = CountDownLatch(1)
+    @Volatile private var connectionReady = false
     private var deadline = SystemClock.elapsedRealtime() + timeout
     private val socket = client.newWebSocket(request, object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) { connectionReady = true; opened.countDown() }
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (text.length > 65536 || !messages.offer(runCatching { JSONObject(text) })) {
                 webSocket.cancel(); messages.offer(Result.failure(IllegalStateException("Pesan TV terlalu besar.")))
             }
         }
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { messages.offer(Result.failure(IllegalStateException("TV belum dapat dihubungi. Pastikan TV menyala, IP benar, dan satu jaringan Wi-Fi.", t))); closed.countDown() }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { messages.offer(Result.failure(IllegalStateException("TV belum dapat dihubungi. Pastikan TV menyala, IP benar, dan satu jaringan Wi-Fi.", t))); opened.countDown(); closed.countDown() }
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { messages.offer(Result.failure(IllegalStateException("Koneksi TV ditutup."))); closed.countDown() }
     })
-    fun send(payload: JSONObject) { check(socket.send(payload.toString())) { "Koneksi TV sudah ditutup." } }
+    fun awaitOpen() {
+        check(opened.await((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0), TimeUnit.MILLISECONDS) && connectionReady) {
+            "Koneksi tombol LG belum berhasil. Periksa Wi-Fi atau hubungkan ulang TV."
+        }
+    }
+    fun sendText(payload: String) { check(socket.send(payload)) { "Koneksi TV sudah ditutup." } }
+    fun send(payload: JSONObject) = sendText(payload.toString())
     fun resetReadTimeout() { deadline = SystemClock.elapsedRealtime() + 8000 }
     fun await(predicate: (JSONObject) -> Boolean): JSONObject {
         repeat(64) {

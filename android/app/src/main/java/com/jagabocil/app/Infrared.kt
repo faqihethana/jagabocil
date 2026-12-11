@@ -6,8 +6,8 @@ import android.hardware.ConsumerIrManager
 object IrCodes {
     fun pattern(brand: String, key: TvRemoteKey? = null): IntArray {
         val code = when (brand) {
-            "samsung" -> key?.samsungIr ?: 0xE0E040BFL
-            "lg" -> key?.lgIr ?: 0x20DF10EFL
+            "samsung" -> if (key == null) 0xE0E040BFL else requireNotNull(key.samsungIr) { "Tombol ini belum didukung profil infrared." }
+            "lg" -> if (key == null) 0x20DF10EFL else requireNotNull(key.lgIr) { "Tombol ini belum didukung profil infrared." }
             else -> error("Profil TV belum dipilih.")
         }
         val samsung = brand == "samsung"

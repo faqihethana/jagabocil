@@ -8,6 +8,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.activity.compose.BackHandler
@@ -48,15 +52,31 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 internal val UsernamePattern = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]{2,31}")
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val vm: AppViewModel by viewModels()
+    private lateinit var biometricPrompt: BiometricPrompt
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val transparent = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(transparent, transparent))
+        biometricPrompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                val cipher = result.cryptoObject?.cipher
+                if (cipher != null) vm.completeBiometric(cipher)
+                else vm.cancelBiometric(false, "Biometrik belum bisa digunakan.")
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                when (errorCode) {
+                    BiometricPrompt.ERROR_NEGATIVE_BUTTON -> vm.cancelBiometric(true)
+                    BiometricPrompt.ERROR_CANCELED, BiometricPrompt.ERROR_USER_CANCELED -> vm.cancelBiometric(false)
+                    else -> vm.cancelBiometric(false, "Biometrik belum berhasil. Kamu bisa masuk dengan kata sandi.")
+                }
+            }
+        })
         openNotification(intent)
-        setContent { MaterialTheme(colorScheme = AppColors, typography = AppTypography) { JagaBocil(vm) } }
+        setContent { MaterialTheme(colorScheme = AppColors, typography = AppTypography) { JagaBocil(vm, ::authenticateBiometric) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -70,20 +90,43 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(REVIEW_RECORDING_EXTRA)
         if (recordingId.length == 36) vm.openReview(recordingId)
     }
+
+    private fun authenticateBiometric(account: SavedAccount, enabling: Boolean) {
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        val status = BiometricManager.from(this).canAuthenticate(authenticators)
+        if (status != BiometricManager.BIOMETRIC_SUCCESS && status != BiometricManager.BIOMETRIC_STATUS_UNKNOWN) {
+            if (!enabling) vm.openPasswordLogin(account)
+            vm.message = "Biometrik belum tersedia. Periksa pengaturan biometrik di HP ini."
+            return
+        }
+        val cipher = vm.beginBiometric(account, enabling) ?: return
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(if (enabling) "Aktifkan login biometrik" else "Masuk ke ${account.name}")
+            .setAllowedAuthenticators(authenticators)
+            .setNegativeButtonText(if (enabling) "Batal" else "Pakai kata sandi")
+            .build()
+        try { biometricPrompt.authenticate(info, BiometricPrompt.CryptoObject(cipher)) }
+        catch (_: IllegalStateException) { vm.cancelBiometric(!enabling, "Biometrik belum bisa digunakan.") }
+    }
 }
 
-@Composable private fun JagaBocil(vm: AppViewModel) {
+@Composable private fun JagaBocil(vm: AppViewModel, authenticateBiometric: (SavedAccount, Boolean) -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val recordingInProgress = vm.recording || vm.recordedFile != null
-    androidx.activity.compose.BackHandler(enabled = vm.screen in listOf("quran", "books") || vm.dashboard != null && (vm.screen != "home" || recordingInProgress)) {
+    androidx.activity.compose.BackHandler(enabled = vm.screen in listOf("quran", "books", "account-picker") || vm.dashboard != null && (vm.screen != "home" || recordingInProgress)) {
         when {
             vm.screen == "tv-setup" -> if (!vm.busy) vm.leaveTvSetup()
             vm.screen.startsWith("reading-task:") -> if (!vm.busy) vm.screen = readingTaskReturn(vm.screen)
             vm.screen.startsWith("settings:") -> if (!vm.busy) vm.screen = "child-profile:${vm.screen.substringAfter(':')}"
             vm.screen.startsWith("child-profile:") -> vm.screen = "family"
-            vm.screen == "account" -> vm.closeAccountSettings()
+            vm.screen.startsWith("parent-remote:") -> if (!vm.busy) {
+                vm.cancelTvPair()
+                vm.screen = "child-profile:${vm.screen.substringAfter(':')}"
+            }
+            vm.screen == "account" || vm.screen == "biometric-settings" -> vm.closeAccountSettings()
+            vm.screen == "account-picker" -> vm.closeAccountPicker()
             vm.screen == "books" -> vm.closeBooks()
             vm.screen.startsWith("review:") -> { vm.stopPlayback(); vm.screen = "home" }
             recordingInProgress -> vm.message = "Selesaikan atau hapus rekaman dulu, ya."
@@ -138,6 +181,9 @@ class MainActivity : ComponentActivity() {
             }
             val data = vm.dashboard
             when {
+                vm.screen == "account-picker" -> AccountPicker(vm) { authenticateBiometric(it, false) }
+                vm.screen == "account-login" -> Welcome(vm, switching = true)
+                vm.screen == "biometric-settings" -> BiometricSettings(vm) { authenticateBiometric(it, true) }
                 vm.screen == "tutorial" -> ReadingTutorial(onClose = vm::closeTutorial)
                 vm.screen == "quran" -> QuranScreen(vm.quran, vm.api, accountMenu = childAccountMenu(vm, data)) { vm.screen = "home" }
                 vm.screen == "books" -> BookLibraryScreen(vm, accountMenu = childAccountMenu(vm, data), onExit = vm::closeBooks)
@@ -151,6 +197,11 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = { vm.openBooks() }) { Text("Buka rak buku") }
                 }
                 vm.screen == "tv-setup" && data.role == "child" -> TvSetupScreen(vm, data)
+                vm.screen.startsWith("parent-remote:") && data.role == "parent" -> {
+                    val child = data.children.find { it.id == vm.screen.substringAfter(':') }
+                    if (child != null) ParentTvRemote(vm, child)
+                    else LaunchedEffect(Unit) { vm.screen = "family" }
+                }
                 vm.screen.startsWith("review:") && data.role == "parent" -> ReviewScreen(vm, data)
                 vm.screen.startsWith("reading-task:") && data.role == "parent" -> {
                     val route = vm.screen
@@ -170,7 +221,7 @@ class MainActivity : ComponentActivity() {
                 }
                 vm.screen.startsWith("child-profile:") && data.role == "parent" -> {
                     val child = data.children.find { it.id == vm.screen.substringAfter(':') }
-                    if (child != null) ChildProfile(vm, child, data.readingAssignments)
+                    if (child != null) ChildProfile(vm, child, data.readingAssignments, data.childProfileDeletion)
                     else LaunchedEffect(Unit) { vm.screen = "family" }
                 }
                 vm.screen == "home" && data.role == "child" -> ChildHome(vm, data)
@@ -216,20 +267,25 @@ private fun readingTaskReturn(route: String) =
     }
 }
 
-@Composable private fun Welcome(vm: AppViewModel) {
-    var role by rememberSaveable { mutableStateOf<String?>(null) }
+@Composable private fun Welcome(vm: AppViewModel, switching: Boolean = false) {
+    val account = vm.accountForPassword.takeIf { switching }
+    var role by rememberSaveable(account?.id) { mutableStateOf(account?.role) }
     val child = role == "child"
     var register by rememberSaveable { mutableStateOf(false) }
-    var username by remember { mutableStateOf("") }
+    var username by remember(account?.id) { mutableStateOf(account?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var recovering by remember { mutableStateOf(false) }
     val canSubmit = if (register) UsernamePattern.matches(username.trim()) && password.length in 4..128
         else username.isNotBlank() && password.isNotEmpty()
     fun back() {
         password = ""
-        if (register) register = false else { role = null; username = "" }
+        when {
+            register -> register = false
+            switching && (role == null || account != null) -> vm.screen = "account-picker"
+            else -> { role = null; username = "" }
+        }
     }
-    BackHandler(enabled = role != null && !recovering) { if (!vm.busy) back() }
+    BackHandler(enabled = (role != null || switching) && !recovering) { if (!vm.busy) back() }
     val formScroll = key(role) { rememberScrollState() }
     BoxWithConstraints(Modifier.widthIn(max = 480.dp).fillMaxSize()) {
         val extraSpace = (maxHeight - 640.dp).coerceIn(0.dp, 260.dp)
@@ -237,31 +293,34 @@ private fun readingTaskReturn(route: String) =
             .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (role != null) {
+                if (role != null || switching) {
                     IconButton(onClick = ::back, enabled = !vm.busy) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali") }
                 }
                 Brand()
             }
             if (role == null) {
-                Column(Modifier.padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (switching) SectionTitle("Tambah akun") else Column(Modifier.padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Baca dulu,\nbaru nonton.", Modifier.semantics { heading() },
                         style = MaterialTheme.typography.headlineLarge, color = Ink)
                     Text("Ngaji atau baca buku untuk mendapat izin nonton TV.",
                         style = MaterialTheme.typography.bodyLarge, color = Muted)
                 }
-                Column(Modifier.padding(top = extraSpace * 0.23f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(top = if (switching) 0.dp else extraSpace * 0.23f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TaskLink("Orang tua", "Atur tugas dan periksa bacaan.", Icons.Outlined.People, Mint) { role = "parent" }
                     TaskLink("Aku anak", "Masuk dan mulai membaca.", Icons.Outlined.Mic, Sky) { role = "child" }
                 }
-                TextButton(onClick = vm::openTutorial) { Text("Coba tutorial") }
-                SectionTitle("Baca tanpa masuk")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.screen = "quran" }, modifier = Modifier.weight(1f)) { Text("Baca Al-Qur’an") }
-                    OutlinedButton(onClick = { vm.openBooks() }, modifier = Modifier.weight(1f)) { Text("Buka rak buku") }
-                }
-                Surface(color = Peach, modifier = Modifier.fillMaxWidth().padding(top = extraSpace * 0.12f),
-                    shape = RoundedCornerShape(30.dp)) {
-                    FamilyIllustration(Modifier.fillMaxWidth().height(228.dp + extraSpace * 0.24f).padding(8.dp))
+                if (!switching) {
+                    if (vm.savedAccounts.isNotEmpty()) TextButton(onClick = vm::openAccountPicker) { Text("Pilih akun tersimpan") }
+                    TextButton(onClick = vm::openTutorial) { Text("Coba tutorial") }
+                    SectionTitle("Baca tanpa masuk")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.screen = "quran" }, modifier = Modifier.weight(1f)) { Text("Baca Al-Qur’an") }
+                        OutlinedButton(onClick = { vm.openBooks() }, modifier = Modifier.weight(1f)) { Text("Buka rak buku") }
+                    }
+                    Surface(color = Peach, modifier = Modifier.fillMaxWidth().padding(top = extraSpace * 0.12f),
+                        shape = RoundedCornerShape(30.dp)) {
+                        FamilyIllustration(Modifier.fillMaxWidth().height(228.dp + extraSpace * 0.24f).padding(8.dp))
+                    }
                 }
             } else {
                 ReadingBanner(
@@ -326,6 +385,12 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
                         expanded = false
                         vm.openAccountSettings()
                     })
+            }
+            DropdownMenuItem(text = { Text("Ganti akun") }, enabled = !vm.busy,
+                leadingIcon = { Icon(Icons.Outlined.People, null) }, onClick = { expanded = false; vm.openAccountPicker() })
+            if (vm.activeAccount != null) {
+                DropdownMenuItem(text = { Text("Login biometrik") }, enabled = !vm.busy,
+                    leadingIcon = { Icon(Icons.Outlined.Fingerprint, null) }, onClick = { expanded = false; vm.openBiometricSettings() })
             }
             DropdownMenuItem(text = { Text("Coba tutorial") }, enabled = !vm.busy,
                 leadingIcon = { Icon(Icons.Outlined.PlayCircle, null) }, onClick = { expanded = false; vm.openTutorial() })
@@ -503,8 +568,10 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     }
 }
 
-@Composable private fun ChildProfile(vm: AppViewModel, child: Child, readingAssignments: Boolean) {
+@Composable private fun ChildProfile(vm: AppViewModel, child: Child, readingAssignments: Boolean, canDelete: Boolean) {
     var editingAccount by remember(child.id) { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable(child.id) { mutableStateOf(false) }
+    var deleteError by remember(child.id) { mutableStateOf<String?>(null) }
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         LibraryHeader("Profil ${child.name}", { vm.screen = "family" })
@@ -515,13 +582,49 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
             }
         }
         TaskLink("Pemeriksaan dan izin TV",
-            if (child.mode == "ai") "Bantuan AI · ${child.unlockMinutes} menit" else "Diperiksa orang tua · ${child.unlockMinutes} menit",
+            "Izin TV ${child.unlockMinutes} menit · Bantuan AI ${if (child.aiConsent) "aktif" else "nonaktif"}",
             Icons.Outlined.Tv, Mint, enabled = !vm.busy) { vm.screen = "settings:${child.id}" }
+        TaskLink("Remote TV orang tua", "Kontrol TV yang dipakai ${child.name}", Icons.Outlined.SettingsRemote, Sky,
+            enabled = !vm.busy) { vm.screen = "parent-remote:${child.id}" }
         TaskLink(if (child.username == null) "Siapkan login anak" else "Ubah login anak",
             child.username?.let { "@$it" } ?: "Buat username dan kata sandi",
             Icons.Outlined.Person, Rose, enabled = !vm.busy) { editingAccount = true }
+        if (canDelete) {
+            TextButton(
+                onClick = { deleteError = null; confirmDelete = true },
+                enabled = !vm.busy,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text("Hapus profil anak")
+            }
+        }
     }
     if (editingAccount) ChildAccountDialog(vm, child) { editingAccount = false }
+    if (canDelete && confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { if (!vm.busy) confirmDelete = false },
+            title = { Text("Hapus profil ${child.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Akun, tugas, rekaman, riwayat, dan cerita AI ${child.name} akan dihapus permanen. Sesi di HP anak dan izin TV akan dicabut.")
+                    deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteError = null
+                        vm.deleteChild(child) { deleteError = it }
+                    },
+                    enabled = !vm.busy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(if (vm.busy) "Menghapus…" else "Hapus profil")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }, enabled = !vm.busy) { Text("Batal") } },
+        )
+    }
 }
 
 @Composable private fun AddChild(vm: AppViewModel, onCreated: () -> Unit = {}) {
@@ -550,16 +653,17 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
 }
 
 @Composable private fun SettingsScreen(vm: AppViewModel, data: Dashboard, child: Child) {
-    var mode by remember(child.id) { mutableStateOf(if (data.readingActivities) child.mode else "manual") }
+    val aiAvailable = data.aiAvailable && data.readingActivities
+    var aiEnabled by remember(child.id, child.aiConsent) { mutableStateOf(child.aiConsent) }
     var surah by remember(child.id) { mutableStateOf(child.surahId) }
-    var seconds by remember(child.id) { mutableFloatStateOf(child.minSeconds.toFloat()) }
     var minutes by remember(child.id) { mutableFloatStateOf(child.unlockMinutes.toFloat()) }
+    var watchLimited by rememberSaveable(child.id, child.tvWatchMinutes) { mutableStateOf(child.tvWatchMinutes != null) }
+    var watchMinutes by rememberSaveable(child.id, child.tvWatchMinutes) { mutableStateOf((child.tvWatchMinutes ?: 30).toString()) }
     var brand by remember(child.id) { mutableStateOf(child.tvBrand) }
     var transport by remember(child.id) { mutableStateOf(child.tvTransport) }
     var platform by remember(child.id) { mutableStateOf(child.tvPlatform) }
     var host by remember(child.id) { mutableStateOf(child.tvHost) }
     var mac by remember(child.id) { mutableStateOf(child.tvMac) }
-    var consent by remember(child.id) { mutableStateOf(child.aiConsent) }
     var revoke by remember { mutableStateOf(false) }
     var showDiscovery by remember(child.id) { mutableStateOf(false) }
     var showSurahs by remember(child.id) { mutableStateOf(false) }
@@ -572,24 +676,15 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
             IconButton(onClick = { vm.screen = "child-profile:${child.id}" }, enabled = !vm.busy) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali") }
             SectionTitle("Aturan untuk ${child.name}")
         }
-        SectionTitle("Metode pemeriksaan")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Choice("Orang tua", mode == "manual", Modifier.weight(1f)) { mode = "manual" }
-            Choice("Bantuan AI", mode == "ai", Modifier.weight(1f), data.aiAvailable && data.readingActivities) { mode = "ai" }
-        }
-        if (!data.aiAvailable || !data.readingActivities) {
-            Text("Bantuan AI versi ini belum tersedia di server.", color = Muted, fontSize = 12.sp)
-        }
-        if (mode == "ai") {
-            Surface(color = Soft, shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Izinkan pengiriman audio dan penyimpanan transkripsi", Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                        Switch(checked = consent, onCheckedChange = { consent = it })
-                    }
-                    Text("DeepSeek menyalin rekaman hingga 120 detik. JagaBocil memperkirakan kemiripan dengan teks bacaan. Orang tua bisa membuka transkripsi hingga 7 hari.", color = Muted, fontSize = 12.sp)
-                }
+        SectionTitle("Pemeriksaan bacaan")
+        Text("Orang tua mendengarkan rekaman dan menentukan hasil bacaan.", color = Muted)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Bantuan AI", fontWeight = FontWeight.Medium)
+                Text(if (aiAvailable) "Saat aktif, audio hingga 120 detik dikirim ke DeepSeek. Transkripsi dan kecocokan bacaan tersedia selama 7 hari."
+                    else "Bantuan AI belum tersedia di server.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
+            Switch(checked = aiEnabled && aiAvailable, onCheckedChange = { aiEnabled = it }, enabled = aiAvailable && !vm.busy)
         }
         if (!data.readingAssignments) {
             TaskLink("Surah awal", vm.quran.chapter(surah)?.let { "${it.name} · Anak bisa pilih surah lain" }.orEmpty(),
@@ -597,10 +692,7 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
         }
         Surface(color = Color.White, shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionTitle("Durasi bacaan dan izin")
-                Text("Rekaman minimal ${seconds.roundToInt()} detik", style = MaterialTheme.typography.titleMedium)
-                Slider(value = seconds, onValueChange = { seconds = it }, valueRange = 10f..120f, steps = 21)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SectionTitle("Durasi izin TV")
                 Text("Izin berlaku ${minutes.roundToInt()} menit setelah disetujui", style = MaterialTheme.typography.titleMedium)
                 Slider(value = minutes, onValueChange = { minutes = it }, valueRange = 1f..60f, steps = 58)
                 Text("Izin berlaku untuk satu kali menyalakan TV.", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -638,12 +730,36 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
             }
         }
         val validConnection = transport != "wifi" || (if (platform == "wol") runCatching { WakePacket.macBytes(mac) }.isSuccess else runCatching { LanAddress.parse(host) }.isSuccess && (mac.isBlank() || runCatching { WakePacket.macBytes(mac) }.isSuccess))
+        val timerSupported = supportsTvWatchTimer(transport, platform)
+        val watchLimit = watchMinutes.toIntOrNull()?.takeIf { it in 1..MAX_TV_WATCH_MINUTES }
+        if (data.tvWatchTimer) {
+            Surface(color = Color.White, shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Batasi waktu nonton", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Switch(checked = watchLimited, onCheckedChange = { watchLimited = it },
+                            enabled = !vm.busy && (timerSupported || watchLimited))
+                    }
+                    if (watchLimited && timerSupported) {
+                        Field("Maksimal menit (1–$MAX_TV_WATCH_MINUTES)", watchMinutes,
+                            { watchMinutes = it.filter { digit -> digit in '0'..'9' }.take(3) }, KeyboardType.Number)
+                        Text("Timer dimulai saat TV dinyalakan dari JagaBocil. HP yang menyalakan TV harus tetap terhubung ke Wi-Fi TV.",
+                            color = Muted, style = MaterialTheme.typography.bodySmall)
+                    } else if (!timerSupported) {
+                        Text("Pilih Android TV, Samsung Tizen, atau LG webOS lewat Wi-Fi untuk memakai timer.", color = Muted)
+                        if (!showTvSettings) TextButton(onClick = { showTvSettings = true }) { Text("Atur koneksi TV") }
+                    }
+                }
+            }
+        }
         Button(
             onClick = {
-                vm.policy(child, Policy(mode, surah, seconds.roundToInt(), minutes.roundToInt(), brand, consent,
-                    transport, mac, platform, host, transcriptConsent = mode == "ai" && consent))
+                val useAi = aiEnabled && aiAvailable
+                vm.policy(child, Policy(if (useAi) "ai" else "manual", surah, child.minSeconds, minutes.roundToInt(), brand, useAi,
+                    transport, mac, platform, host, transcriptConsent = useAi,
+                    tvWatchMinutes = watchLimit.takeIf { data.tvWatchTimer && watchLimited }))
             },
-            enabled = !vm.busy && validConnection && (mode != "ai" || consent && data.aiAvailable),
+            enabled = !vm.busy && validConnection && (!data.tvWatchTimer || !watchLimited || timerSupported && watchLimit != null),
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
         ) { Text("Simpan aturan") }
         Text("Menyimpan aturan membatalkan izin lama agar tugas baru tidak terlewati.", color = Muted, fontSize = 12.sp)

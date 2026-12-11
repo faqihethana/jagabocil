@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
     Header(vm, data)
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        TvWatchStatus(vm, child)
         when (step) {
             is ReadingStep.Approved, is ReadingStep.Waiting -> ReadingResultCard(vm, child, step)
             else -> {
@@ -117,6 +118,7 @@ import kotlinx.coroutines.delay
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        TvWatchStatus(vm, child)
         ReadingBanner(
             null,
             if (permit != null && !expired) "Izin TV siap" else "Tugas bacaanmu",
@@ -183,7 +185,6 @@ import kotlinx.coroutines.delay
     val ayahs = surah?.ayahs?.let { verses ->
         if (task?.lastAyah != null) verses.subList(firstAyah - 1, task.lastAyah) else verses
     }
-    val minSeconds = task?.minSeconds(child) ?: child.minSeconds
     val context = LocalContext.current
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.startRecording() else vm.message = "Izinkan mikrofon untuk merekam bacaanmu."
@@ -222,8 +223,8 @@ import kotlinx.coroutines.delay
                             if (assigned) "Tugas dari orang tua" else "Bacaan untuk izin TV", readingTitle,
                             when {
                                 !canRecord -> "Kembali ke Beranda dan perbarui dari menu akun."
-                                readingBook -> "Baca cerita dan rekam minimal $minSeconds detik."
-                                else -> "${task?.verseLabel ?: "${surah?.verses} ayat"} · Rekam minimal $minSeconds detik"
+                                readingBook -> "Rekam saat kamu membaca cerita."
+                                else -> task?.verseLabel ?: "${surah?.verses} ayat"
                             }, Sky)
                     }
                 }
@@ -233,7 +234,7 @@ import kotlinx.coroutines.delay
                     }, enabled = !vm.busy) { Text(if (readingBook) "Ganti cerita" else "Ganti surah") }
                 }
                 if (!step.showsVerses || inlineControls) {
-                    item { ReadingControls(vm, step, minSeconds, last, canRecord, ::start) }
+                    item { ReadingControls(vm, step, last, canRecord, ::start) }
                 }
                 if (step.showsVerses) {
                     if (readingBook) {
@@ -247,18 +248,17 @@ import kotlinx.coroutines.delay
             if (step == ReadingStep.Recording && compact) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val remaining = (minSeconds - vm.seconds).coerceAtLeast(0)
                     Text("%02d:%02d".format(vm.seconds / 60, vm.seconds % 60))
-                    Button(onClick = vm::finishRecording, enabled = remaining == 0 && !vm.busy,
+                    Button(onClick = vm::finishRecording, enabled = !vm.busy,
                         modifier = Modifier.weight(1f)) {
-                        Text(if (remaining > 0) "$remaining detik lagi" else "Selesai merekam")
+                        Text("Selesai merekam")
                     }
                     IconButton(onClick = vm::discardRecording, enabled = !vm.busy) {
                         Icon(Icons.Outlined.Close, "Batalkan rekaman")
                     }
                 }
             } else if (step.showsVerses && !inlineControls) {
-                ReadingControls(vm, step, minSeconds, last, canRecord, ::start)
+                ReadingControls(vm, step, last, canRecord, ::start)
                 Spacer(Modifier.height(4.dp))
             }
         }
@@ -267,7 +267,7 @@ import kotlinx.coroutines.delay
 }
 
 @Composable private fun ReadingControls(
-    vm: AppViewModel, step: ReadingStep, minSeconds: Int, last: Recitation?,
+    vm: AppViewModel, step: ReadingStep, last: Recitation?,
     canRecord: Boolean, onRecord: () -> Unit,
 ) {
     val color = when (step) {
@@ -280,27 +280,22 @@ import kotlinx.coroutines.delay
             when (step) {
                 ReadingStep.Recording -> {
                     Text("Sedang merekam · %02d:%02d".format(vm.seconds / 60, vm.seconds % 60), style = MaterialTheme.typography.titleMedium)
-                    val remaining = (minSeconds - vm.seconds).coerceAtLeast(0)
-                    Text(if (remaining > 0) "Baca setidaknya $remaining detik lagi." else "Tekan selesai setelah kamu selesai membaca.", color = Muted)
-                    Button(onClick = vm::finishRecording, enabled = !vm.busy && remaining == 0, modifier = Modifier.fillMaxWidth()) { Text("Selesai merekam") }
+                    Button(onClick = vm::finishRecording, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Selesai merekam") }
                     TextButton(onClick = vm::discardRecording, enabled = !vm.busy) { Text("Batalkan rekaman") }
                 }
                 ReadingStep.Preview -> {
-                    val longEnough = vm.seconds >= minSeconds
-                    if (longEnough) {
-                        OutlinedButton(onClick = vm::previewRecording, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (vm.playing == "local") "Hentikan audio" else "Dengarkan rekaman")
-                        }
-                        vm.uploadError?.let { Text(it, color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                        Button(onClick = vm::upload, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
-                            Text(when {
-                                vm.uploading -> "Mengirim…"
-                                vm.uploadError != null -> "Coba kirim lagi"
-                                else -> "Kirim bacaan"
-                            })
-                        }
-                    } else Text("Rekaman perlu minimal $minSeconds detik.", color = Amber)
+                    OutlinedButton(onClick = vm::previewRecording, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (vm.playing == "local") "Hentikan audio" else "Dengarkan rekaman")
+                    }
+                    vm.uploadError?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                    Button(onClick = vm::upload, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(when {
+                            vm.uploading -> "Mengirim…"
+                            vm.uploadError != null -> "Coba kirim lagi"
+                            else -> "Kirim bacaan"
+                        })
+                    }
                     TextButton(onClick = vm::discardRecording, enabled = !vm.busy) { Text("Hapus dan kembali membaca") }
                 }
                 is ReadingStep.Approved, is ReadingStep.Waiting -> Unit
@@ -369,6 +364,11 @@ import kotlinx.coroutines.delay
     val tvReady = !child.awaitsTv && if (child.tvTransport == "infrared") vm.infrared.available else vm.tvPaired
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         expiresAt?.let { Text("Izin berlaku sampai ${time(it)} untuk satu kali menyalakan TV.", color = Muted) }
+        child.tvWatchMinutes?.let { Text("Waktu nonton maksimal $it menit.", color = Muted) }
+        if (tvReady && child.tvWatchMinutes != null && !vm.tvAlarmAllowed) {
+            TvAlarmAccess(vm)
+            return@Column
+        }
         if (tvReady && child.tvTransport == "infrared") Text("Arahkan ujung HP ke TV.", color = Muted)
         Button(onClick = { if (tvReady) vm.power(recitationId) else vm.openTvSetup() },
             enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {

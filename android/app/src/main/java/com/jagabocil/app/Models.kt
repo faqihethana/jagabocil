@@ -22,7 +22,6 @@ import kotlinx.serialization.Serializable
 ) {
     val verseLabel get() = verseRangeLabel(firstAyah, lastAyah)
     internal fun title(quran: QuranLibrary) = title ?: quran.name(surahId.orEmpty())
-    internal fun minSeconds(child: Child) = if (firstAyah != null) minOf(child.minSeconds, 5) else child.minSeconds
 }
 @Serializable internal data class ReadingTaskPlan(val tasks: List<ReadingTask>)
 @Serializable data class TaskPermit(val recitationId: String, val expiresAt: Long)
@@ -40,6 +39,7 @@ private fun verseRangeLabel(first: Int?, last: Int?) = when {
     val username: String? = null, val tvRevision: Int? = null,
     val readingAssignment: String = "free", val bookReading: BookReading? = null,
     val readingTasks: List<ReadingTask> = emptyList(), val readingCycle: Int = 0,
+    val tvWatchMinutes: Int? = null,
 ) {
     val awaitsTv get() = tvTransport == "infrared" && tvBrand == "none"
 }
@@ -78,8 +78,11 @@ internal fun Recitation.readingTitle(quran: QuranLibrary) =
     val readingActivities: Boolean = false,
     val bookLibrary: Boolean = false, val storyGeneration: Boolean = false,
     val readingAssignments: Boolean = false,
+    val childProfileDeletion: Boolean = false,
     val multiReadingTasks: Boolean = false, val activeTaskRecitations: List<Recitation> = emptyList(),
     val taskPermit: TaskPermit? = null,
+    val username: String? = null,
+    val tvWatchTimer: Boolean = false,
 )
 @Serializable data class UploadedRecitation(val recitation: Recitation)
 @Serializable data class Billing(val amount: Int, val days: Int, val expiresAt: Long?, val pending: Boolean)
@@ -93,7 +96,7 @@ internal fun Recitation.readingTitle(quran: QuranLibrary) =
     val tvHost: String,
     val tvMac: String,
 )
-@Serializable internal data class PowerRequest(val recitationId: String, val tvTransport: String, val tvRevision: Int? = null)
+@Serializable internal data class PowerRequest(val recitationId: String, val tvTransport: String, val tvRevision: Int? = null, val watchTimerReady: Boolean = false)
 @Serializable data class Health(val ok: Boolean, val aiAvailable: Boolean, val surahs: List<Surah>)
 @Serializable data class Policy(
     val mode: String, val surahId: String, val minSeconds: Int, val unlockMinutes: Int,
@@ -101,7 +104,8 @@ internal fun Recitation.readingTitle(quran: QuranLibrary) =
     val tvTransport: String = "infrared", val tvMac: String = "",
     val tvPlatform: String = "wol", val tvHost: String = "",
     val transcriptConsent: Boolean = false,
+    val tvWatchMinutes: Int?,
 )
 @Serializable data class Permit(val authorized: Boolean, val tvBrand: String, val expiresAt: Long,
     val tvTransport: String = "infrared", val tvMac: String = "",
-    val tvPlatform: String = "wol", val tvHost: String = "")
+    val tvPlatform: String = "wol", val tvHost: String = "", val tvWatchMinutes: Int? = null)

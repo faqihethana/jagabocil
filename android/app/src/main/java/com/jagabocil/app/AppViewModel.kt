@@ -12,6 +12,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
+import javax.crypto.Cipher
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -27,6 +28,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
     val api = Api(store.token())
+    internal var savedAccounts by mutableStateOf(store.accounts()); private set
+    private var activeAccountId by mutableStateOf(store.activeAccountId())
+    internal val activeAccount get() = savedAccounts.firstOrNull { loggedIn && it.id == activeAccountId }
+    internal var accountForPassword by mutableStateOf<SavedAccount?>(null); private set
+    private var pendingBiometric: BiometricRequest? = null
+    private data class BiometricRequest(val account: SavedAccount, val enabling: Boolean)
     internal val quran = QuranLibrary(application)
     internal val bookTemplates: List<Story> by lazy {
         application.assets.open("book-catalog.json").bufferedReader().use { api.json.decodeFromString(it.readText()) }
@@ -34,6 +41,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val infrared = Infrared(application)
     val wifiTv = WifiTv(application)
     val tvRemote = TvWifiRemote(application, wifiTv)
+    private val tvTimers = TvWatchTimers(application)
+    private var activeTvTimers by mutableStateOf(tvTimers.list())
+    private val timerObserver = tvTimers.observe { activeTvTimers = tvTimers.list() }
+    internal var tvAlarmAllowed by mutableStateOf(tvTimers.canSchedule()); private set
     private val tvDiscovery = TvDiscovery(application, wifiTv)
     private val notifications = ReviewNotifications(application)
     var notificationsEnabled by mutableStateOf(notifications.enabled); private set
@@ -80,10 +91,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var tvPaired by mutableStateOf(false); private set
     private var tvReturnScreen = "home"
     private var accountReturnScreen = "home"
+    private var accountPickerReturn = "home"
     private var booksReturnScreen = "home"
     private var reviewFromNotification: String? = null
     private var tutorialReturnScreen = "home"
-    var screen by mutableStateOf(if (!loggedIn && !onboarding.getBoolean("tutorial-seen", false)) "tutorial" else "home")
+    var screen by mutableStateOf(when {
+        loggedIn -> "home"
+        savedAccounts.isNotEmpty() -> "account-picker"
+        !onboarding.getBoolean("tutorial-seen", false) -> "tutorial"
+        else -> "home"
+    })
 
     fun openTutorial() {
         if (screen == "tutorial" || busy || recording || recordedFile != null) return
@@ -101,13 +118,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         application.cacheDir.listFiles()?.filter { it.name.startsWith("ngaji-") || it.name.startsWith("listen-") }?.forEach { it.delete() }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { tvTimers.restore() } }
         if (loggedIn) {
             notifications.schedule()
             refresh()
         }
     }
-    private fun action(onError: ((String) -> Unit)? = null, work: suspend () -> Unit) {
-        if (busy) return
+    private fun action(onError: ((String) -> Unit)? = null, clearOnUnauthorized: Boolean = true, work: suspend () -> Unit) {
+        if (busy || pendingBiometric != null) return
         refreshJob?.cancel()
         refreshJob = null
         busy = true
@@ -115,7 +133,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             try { work() }
             catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (e is ApiError && e.status == 401 && loggedIn) clearSession()
+                if (clearOnUnauthorized && e is ApiError && e.status == 401 && loggedIn) clearSession()
                 val error = if (e is java.io.IOException) "JagaBocil belum bisa terhubung. Periksa koneksi internet lalu coba lagi."
                     else e.message ?: "Ada kendala. Coba lagi, ya."
                 if (onError == null) message = error else onError(error)
@@ -123,9 +141,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     private fun clearSession() {
-        sentRecordingId = null
+        activeAccount?.takeIf { it.biometricSession != null }?.let(::invalidateBiometric)
+        dashboard?.takeIf { it.role == "child" }?.children?.firstOrNull()?.let(tvRemote::forget)
         store.clear()
         api.token = ""
+        activeAccountId = null
+        resetSessionState()
+        screen = if (savedAccounts.isEmpty()) "home" else "account-picker"
+    }
+    private fun resetSessionState() {
+        sentRecordingId = null
         dashboard = null
         recoveryCode = null
         selectedSurahId = null
@@ -137,12 +162,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         tvPaired = false
         tvReturnScreen = "home"
         accountReturnScreen = "home"
+        accountPickerReturn = "home"
         booksReturnScreen = "home"
         lastLoadedAt = 0L
         reviewFromNotification = null
+        accountForPassword = null
         screen = "home"
         discardRecording()
-        tvRemote.clear()
+        tvRemote.cancelPair()
         tvPairCodeNeeded = false
         notifications.clearSession()
     }
@@ -150,6 +177,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val token = api.token
         val result = api.dashboard()
         coroutineContext.ensureActive()
+        applyDashboard(result, token)
+    }
+    private suspend fun applyDashboard(result: Dashboard, token: String) {
+        val current = activeAccount
+        val username = result.username ?: result.children.firstOrNull()?.username.takeIf { result.role == "child" }
+        if (current == null && !username.isNullOrBlank()) {
+            val account = SavedAccount(result.role, username, result.name)
+            store.save(token, account)
+            activeAccountId = account.id
+            savedAccounts = store.accounts()
+        } else if (current != null && current.name != result.name) {
+            store.remember(current.copy(name = result.name))
+            savedAccounts = store.accounts()
+        }
         clockOffset = result.serverTime - System.currentTimeMillis()
         lastLoadedAt = SystemClock.elapsedRealtime()
         if (result.role == "parent") rememberWaiting(awaitingFirstReading - result.recitations.map { it.childId }.toSet())
@@ -189,7 +230,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     private fun refreshQuietly() {
-        if (!foreground || !loggedIn || busy || recording || recordedFile != null || refreshJob?.isActive == true) return
+        if (!foreground || !loggedIn || busy || pendingBiometric != null || recording || recordedFile != null || refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
             try {
                 load()
@@ -213,15 +254,104 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             refreshQuietly()
         }
     }
-    fun authenticate(username: String, password: String, child: Boolean, register: Boolean) = action {
+    fun authenticate(username: String, password: String, child: Boolean, register: Boolean) = action(clearOnUnauthorized = false) {
         val path = if (child) "/auth/child/login" else if (register) "/auth/register" else "/auth/login"
         val auth = api.json.decodeFromString<Auth>(api.request(path, "POST",
             api.body("username" to username.trim(), "password" to password), authenticated = false))
-        api.token = auth.token
-        store.save(auth.token)
-        screen = "home"
-        load()
+        val result = Api(auth.token).dashboard()
+        val account = SavedAccount(auth.role, result.username ?: username.trim(), auth.name)
+        store.save(auth.token, account)
+        store.removeBiometricKey(account)
+        activateAccount(account, auth.token, result)
+    }
+    private suspend fun activateAccount(account: SavedAccount, token: String, data: Dashboard) {
+        resetSessionState()
+        api.token = token
+        activeAccountId = account.id
+        savedAccounts = store.accounts()
+        applyDashboard(data, token)
         notifications.schedule()
+    }
+    internal fun openAccountPicker() {
+        if (busy || recording || recordedFile != null) return
+        stopPlayback()
+        accountPickerReturn = screen
+        screen = "account-picker"
+    }
+    internal fun closeAccountPicker() {
+        if (!busy) screen = accountPickerReturn
+    }
+    internal fun openPasswordLogin(account: SavedAccount? = null) {
+        if (busy) return
+        accountForPassword = account
+        screen = "account-login"
+    }
+    internal fun beginBiometric(account: SavedAccount, enabling: Boolean): Cipher? {
+        if (busy || pendingBiometric != null || (enabling && activeAccount?.id != account.id)) return null
+        return try {
+            val cipher = store.biometricCipher(account, enabling)
+            refreshJob?.cancel()
+            pendingBiometric = BiometricRequest(account, enabling)
+            cipher
+        } catch (_: Exception) {
+            if (enabling) {
+                store.removeBiometricKey(account)
+                message = "Biometrik belum bisa diaktifkan. Coba lagi."
+            } else {
+                invalidateBiometric(account)
+                openPasswordLogin(account)
+                message = "Biometrik perlu disiapkan ulang. Masuk dengan kata sandi."
+            }
+            null
+        }
+    }
+    internal fun cancelBiometric(usePassword: Boolean, error: String? = null) {
+        val request = pendingBiometric ?: return
+        pendingBiometric = null
+        if (usePassword && !request.enabling) openPasswordLogin(request.account)
+        if (error != null) message = error
+    }
+    internal fun completeBiometric(cipher: Cipher) {
+        val request = pendingBiometric ?: return
+        pendingBiometric = null
+        val account = request.account
+        if (request.enabling) {
+            action {
+                store.protect(api.token, account, cipher)
+                savedAccounts = store.accounts()
+                message = "Login biometrik sudah aktif."
+            }
+        } else action(clearOnUnauthorized = false) {
+            val token = try { store.authenticate(account, cipher) } catch (_: java.security.GeneralSecurityException) {
+                requirePassword(account, "Biometrik perlu disiapkan ulang. Masuk dengan kata sandi.")
+                return@action
+            }
+            val data = try { Api(token).dashboard() } catch (error: ApiError) {
+                if (error.status != 401) throw error
+                requirePassword(account, "Sesi habis. Masuk dengan kata sandi.")
+                return@action
+            }
+            store.activateUnlocked(token, account)
+            activateAccount(account, token, data)
+        }
+    }
+    private fun requirePassword(account: SavedAccount, reason: String) {
+        invalidateBiometric(account)
+        accountForPassword = account.copy(biometricSession = null)
+        screen = "account-login"
+        message = reason
+    }
+    internal fun disableBiometric() = action {
+        val account = activeAccount ?: return@action
+        store.save(api.token, account.copy(biometricSession = null))
+        store.removeBiometricKey(account)
+        savedAccounts = store.accounts()
+        message = "Login biometrik sudah dinonaktifkan."
+    }
+    private fun invalidateBiometric(account: SavedAccount) {
+        store.remember(account.copy(biometricSession = null))
+        store.removeBiometricKey(account)
+        savedAccounts = store.accounts()
     }
     fun setNotifications(enabled: Boolean) {
         if (!enabled) {
@@ -267,7 +397,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         (billing.expiresAt ?: 0L) > serverNow() -> "JagaBocil Plus Sandbox aktif."
         else -> "Belum ada pembayaran terkonfirmasi. Mulai checkout jika ingin mencoba lagi."
     }
-    fun recover(username: String, code: String, password: String, onError: (String) -> Unit, onComplete: () -> Unit) = action(onError) {
+    fun recover(username: String, code: String, password: String, onError: (String) -> Unit, onComplete: () -> Unit) = action(onError, clearOnUnauthorized = false) {
         api.request("/auth/recover", "POST",
             api.body("username" to username, "code" to code, "password" to password), authenticated = false)
         onComplete()
@@ -276,6 +406,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun logout() = action {
         stopPlayback(); discardRecording()
         runCatching { api.request("/auth/logout", "POST") }
+        activeAccount?.let(store::forget)
+        savedAccounts = store.accounts()
         clearSession()
     }
     fun addChild(name: String, username: String, password: String, onCreated: () -> Unit) = action {
@@ -316,6 +448,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         load()
     }
     fun revoke(id: String) = action { api.request("/children/$id/devices", "DELETE"); load(); message = "Perangkat anak diputus dan izin dicabut." }
+    fun deleteChild(child: Child, onError: (String) -> Unit) = action(onError) {
+        try {
+            api.request("/children/${child.id}", "DELETE")
+        } catch (error: ApiError) {
+            if (error.status != 404) throw error
+            load()
+            if (dashboard?.children?.any { it.id == child.id } == true) throw error
+        }
+        stopPlayback()
+        rememberWaiting(awaitingFirstReading - child.id)
+        tvRemote.forget(child)
+        savedAccounts.firstOrNull { it.role == "child" && it.username.equals(child.username, ignoreCase = true) }?.let(store::forget)
+        savedAccounts = store.accounts()
+        dashboard = dashboard?.let { data ->
+            data.copy(
+                children = data.children.filterNot { it.id == child.id },
+                recitations = data.recitations.filterNot { it.childId == child.id },
+            )
+        }
+        if (screen == "child-profile:${child.id}") screen = "family"
+        message = "Profil ${child.name} sudah dihapus."
+    }
     fun review(id: String, approve: Boolean) = action {
         api.request("/recitations/$id/review", "POST", api.body("decision" to if (approve) "approve" else "reject")); load()
         if (screen == "review:$id") { stopPlayback(); screen = "home" }
@@ -339,6 +493,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun openAccountSettings() {
         accountReturnScreen = screen
         screen = "account"
+    }
+    internal fun openBiometricSettings() {
+        accountReturnScreen = screen
+        screen = "biometric-settings"
     }
     fun closeAccountSettings() { screen = accountReturnScreen }
     fun openBooks(returnTo: String = "home") {
@@ -434,6 +592,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun foregrounded() {
         val wasActive = foreground
         foreground = true
+        val alarmAllowed = tvTimers.canSchedule()
+        if (alarmAllowed && !tvAlarmAllowed) viewModelScope.launch(Dispatchers.IO) { runCatching { tvTimers.restore() } }
+        tvAlarmAllowed = alarmAllowed
         if (!wasActive && SystemClock.elapsedRealtime() - lastLoadedAt >= 15_000) {
             if (dashboard == null) refresh() else refreshQuietly()
         }
@@ -479,18 +640,73 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val data = dashboard ?: return@action
         if (!foreground || data.role != "child" || screen != "tv-setup") return@action
         val child = data.children.firstOrNull() ?: return@action
+        sendTvKey(child, key)
+        message = "Tombol ${key.label} dikirim."
+    }
+
+    internal fun pressParentTvKey(childId: String, key: TvRemoteKey) = action {
+        val child = parentRemoteChild(childId) ?: return@action
+        sendTvKey(child, key)
+    }
+
+    private suspend fun sendTvKey(child: Child, key: TvRemoteKey) {
+        val route = screen
+        require(key.availableFor(child)) { "Tombol ini belum didukung koneksi TV." }
         if (child.tvTransport == "infrared") {
             withContext(Dispatchers.IO) { infrared.send(child.tvBrand, key) }
         } else {
             val command = tvRemote.prepareRemoteKey(child, key)
             try {
-                check(foreground && screen == "tv-setup") { "Pengiriman tombol dibatalkan." }
+                check(foreground && screen == route) { "Pengiriman tombol dibatalkan." }
                 command.send()
             } finally {
                 withContext(Dispatchers.IO) { command.close() }
             }
         }
-        message = "Tombol ${key.label} dikirim."
+    }
+
+    private fun parentRemoteChild(childId: String): Child? = dashboard?.takeIf {
+        foreground && it.role == "parent" && screen == "parent-remote:$childId"
+    }?.children?.firstOrNull { it.id == childId }
+
+    internal fun parentPower(childId: String, on: Boolean) = action {
+        val child = parentRemoteChild(childId) ?: return@action
+        if (child.tvTransport == "infrared") {
+            withContext(Dispatchers.IO) { infrared.power(child.tvBrand) }
+            message = "Sinyal power infrared dikirim."
+        } else if (on) {
+            checkTvTimerReady(child)
+            val command = tvRemote.prepare(child)
+            try {
+                check(parentRemoteChild(childId) != null) { "Pengiriman tombol dibatalkan." }
+                armTvTimer(child, child.tvWatchMinutes)
+                command.send()
+                message = "Perintah nyalakan TV dikirim."
+            } finally { withContext(Dispatchers.IO) { command.close() } }
+        } else {
+            tvRemote.turnOff(child.tvPlatform, child.tvHost, tvRemote.pairedCredential(child))
+            message = "Perintah matikan TV dikirim."
+        }
+    }
+
+    internal fun tvAlarmPermissionIntent() = tvTimers.permissionIntent()
+    internal fun tvOffAt(child: Child): Long? = activeTvTimers.firstOrNull { it.matches(child) }?.let {
+        System.currentTimeMillis() + tvTimers.remaining(it)
+    }
+
+    private fun checkTvTimerReady(child: Child) {
+        if (child.tvWatchMinutes == null) return
+        check(tvTimers.canSchedule()) { "Aktifkan Alarm & pengingat untuk menjalankan timer TV." }
+        val running = tvTimers.list().firstOrNull { it.matches(child) } ?: return
+        check(tvTimers.remaining(running) > 0) { "Timer sedang mematikan TV ini. Coba lagi sebentar." }
+    }
+
+    private suspend fun armTvTimer(child: Child, minutes: Int?) {
+        if (minutes == null) return
+        checkTvTimerReady(child)
+        withContext(Dispatchers.IO) {
+            if (tvTimers.list().none { it.matches(child) }) tvTimers.arm(child, minutes, tvRemote.pairedCredential(child))
+        }
     }
 
     fun checkTv(c: Child) = action {
@@ -564,22 +780,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun stopPlayback() { player?.release(); player = null; playing = null; playbackFile?.delete(); playbackFile = null }
     fun power(recitationId: String) = action {
         val c = dashboard?.children?.firstOrNull() ?: return@action
+        checkTvTimerReady(c)
         val command = if (c.tvTransport == "wifi") tvRemote.prepare(c) else null
         try {
             check(foreground) { "Permintaan dibatalkan karena aplikasi ditutup." }
             if (command == null) infrared.check(c.tvBrand)
             val result = api.json.decodeFromString<Permit>(api.request("/tv/authorize", "POST",
-                api.json.encodeToString(PowerRequest(recitationId, c.tvTransport, c.tvRevision)).toRequestBody("application/json".toMediaType())))
+                api.json.encodeToString(PowerRequest(recitationId, c.tvTransport, c.tvRevision, c.tvWatchMinutes != null && tvTimers.canSchedule())).toRequestBody("application/json".toMediaType())))
             require(result.authorized && result.expiresAt > serverNow()) { "Izin kedaluwarsa. Minta persetujuan baru." }
             check(foreground) { "Permintaan dibatalkan saat aplikasi ditutup. Izin yang sudah digunakan tidak dikembalikan." }
             require(result.tvTransport == c.tvTransport) { "Metode koneksi TV berubah. Muat ulang pengaturan." }
             if (result.tvTransport == "wifi") {
                 require(command != null && c.tvMac == result.tvMac && c.tvPlatform == result.tvPlatform && c.tvHost == result.tvHost) { "Alamat TV berubah. Muat ulang pengaturan." }
+                require(c.tvWatchMinutes == result.tvWatchMinutes) { "Durasi timer TV berubah. Muat ulang pengaturan." }
+                armTvTimer(c, result.tvWatchMinutes)
                 command.send()
                 message = "Permintaan nyalakan dikirim lewat Wi-Fi. Cek layar TV; dukungan standby berbeda pada tiap model."
             } else { infrared.power(result.tvBrand); message = "Sinyal power dikirim. Arahkan bagian infrared HP ke TV." }
         }
         finally { withContext(Dispatchers.IO) { runCatching { command?.close() } }; load() }
     }
-    override fun onCleared() { cancelTvPair(); discardRecording(); stopPlayback(); super.onCleared() }
+    override fun onCleared() { timerObserver.close(); cancelTvPair(); discardRecording(); stopPlayback(); super.onCleared() }
 }
