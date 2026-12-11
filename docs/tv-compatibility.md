@@ -28,7 +28,7 @@ Saat TV menyala, buka **Panduan → TV saya → Remote TV** untuk menaikkan atau
 
 Panel remote tersedia untuk profil IR Samsung/LG dan koneksi Wi-Fi Android/Google TV, Samsung Tizen, atau LG webOS yang sudah dipasangkan. Jika LG menolak perintah setelah pembaruan aplikasi, pilih **Hubungkan ulang TV** dan setujui akses di layar TV. Mode Wake-on-LAN khusus untuk menyalakan TV.
 
-Remote orang tua di **Keluarga → profil anak → Remote TV orang tua** menambahkan power, tombol arah dan OK, kembali, Home, menu, sumber, angka, pemutaran, dan tombol warna untuk model yang mendukungnya. Untuk LG webOS, tombol navigasi memakai soket input yang dikembalikan TV dan tetap memeriksa identitas TLS yang dipasangkan.
+Orang tua bisa memilih TV dari **Beranda → Remote TV**, lalu melakukan pairing di HP ini. Pilihan ini disimpan per akun di HP. Remote menyediakan power, tombol arah dan OK, kembali, Home, menu, sumber, angka, pemutaran, dan tombol warna sesuai koneksi. Tombol **Power** mengirim power toggle pada infrared, Android/Google TV, dan Samsung Tizen. Untuk memakai konfigurasi dan timer profil anak, buka **Keluarga → profil anak → Remote TV orang tua**. Profil bertimer memakai tombol nyalakan dan matikan terpisah. Untuk LG webOS, tombol navigasi memakai soket input yang dikembalikan TV dan tetap memeriksa identitas TLS yang dipasangkan.
 
 ## Timer mati otomatis
 

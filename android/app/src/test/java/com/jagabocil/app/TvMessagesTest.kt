@@ -56,6 +56,13 @@ class TvMessagesTest {
         assertTrue(runCatching { TvMessages.lgPress(TvRemoteKey.Mute) }.isFailure)
     }
 
+    @Test fun parentPowerToggleUsesTheStandardPowerKey() {
+        val frame = RemoteWire.fields(RemoteWire.fields(RemoteWire.powerToggle()).getValue(10))
+        assertEquals(26, RemoteWire.int(frame, 1))
+        val samsung = Json.parseToJsonElement(TvMessages.samsungPowerToggle()).jsonObject
+        assertEquals("KEY_POWER", samsung.getValue("params").jsonObject.getValue("DataOfCmd").jsonPrimitive.content)
+    }
+
     @Test fun shutdownUsesDiscreteCommandsAndTheWatchDeadlineUsesElapsedTime() {
         val frame = RemoteWire.fields(RemoteWire.fields(RemoteWire.powerOff()).getValue(10))
         assertEquals(223, RemoteWire.int(frame, 1))
