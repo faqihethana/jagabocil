@@ -3,30 +3,22 @@ package com.jagabocil.app
 import android.content.Context
 import android.net.Network
 import android.os.SystemClock
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.security.KeyPairGenerator
-import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
-import java.math.BigInteger
-import java.util.Date
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
-import javax.security.auth.x500.X500Principal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -71,11 +63,13 @@ internal class TvWifiRemote(context: Context, private val wifi: WifiTv) {
         val pair = pending ?: error("Sesi pairing habis. Hubungkan TV lagi.")
         try {
             check(SystemClock.elapsedRealtime() < pair.expires) { "Kode pairing kedaluwarsa. Hubungkan TV lagi." }
-            val secret = RemoteWire.secret(clientCertificate().publicKey as RSAPublicKey, pair.server.publicKey as RSAPublicKey, code)
+            val secret = RemoteWire.secret(pair.client, pair.server, code)
             RemoteWire.writeFrame(pair.socket.outputStream, RemoteWire.pairing(40, RemoteWire.bytes(1, secret)))
             val response = RemoteWire.fields(RemoteWire.readFrame(pair.socket.inputStream))
             check(RemoteWire.int(response, 2) == 200 && response.containsKey(41)) { "TV menolak kode pairing. Coba hubungkan ulang." }
-            credentials.save(pair.target, JSONObject().put("pin", pair.pin).put("token", ""))
+            credentials.save(pair.target, JSONObject().put("pin", pair.pin).put("token", "").put("tlsIdentityVersion", 2))
+        } catch (error: IOException) {
+            throw IllegalStateException("Koneksi terputus saat memeriksa kode. Tekan Hubungkan TV untuk meminta kode baru.", error)
         } finally { cancelPair() }
     }
 
@@ -148,7 +142,8 @@ internal class TvWifiRemote(context: Context, private val wifi: WifiTv) {
         val trust = LocalTvTrust(saved.getString("pin"))
         when (platform) {
             "androidtv" -> {
-                val socket = connectTls(endpoint, 6466, trust, true)
+                val identity = if (saved.optInt("tlsIdentityVersion") == 2) GoogleTvIdentity.Current else GoogleTvIdentity.Legacy
+                val socket = connectTls(endpoint, 6466, trust, identity)
                 try {
                     var features = 35; var ready = false
                     val deadline = SystemClock.elapsedRealtime() + 15_000
@@ -235,53 +230,70 @@ internal class TvWifiRemote(context: Context, private val wifi: WifiTv) {
         }
     }
 
-    private data class GooglePair(val target: TvTarget, val socket: SSLSocket, val server: X509Certificate, val pin: String, val expires: Long)
+    private data class GooglePair(
+        val target: TvTarget,
+        val socket: SSLSocket,
+        val client: RSAPublicKey,
+        val server: RSAPublicKey,
+        val pin: String,
+        val expires: Long,
+    )
     private fun startGoogle(target: TvTarget, endpoint: Pair<Network, InetAddress>): GooglePair {
         val trust = LocalTvTrust(null)
-        val socket = connectTls(endpoint, 6467, trust, true)
+        val host = target.settings.tvHost
+        val socket = try {
+            connectTls(endpoint, 6467, trust, GoogleTvIdentity.Current)
+        } catch (e: javax.net.ssl.SSLException) {
+            throw IllegalStateException("Sambungan aman ke Android TV ($host) gagal. Perbarui Android TV Remote Service di TV, lalu hubungkan ulang.", e)
+        } catch (e: IOException) {
+            throw IllegalStateException("Layanan pairing di $host (port 6467) belum bisa dijangkau. Pastikan Android TV Remote Service aktif dan jaringan mengizinkan koneksi antarperangkat.", e)
+        }
         try {
-            fun exchange(field: Int, data: ByteArray, expected: Int) {
-                RemoteWire.writeFrame(socket.outputStream, RemoteWire.pairing(field, data))
-                val response = RemoteWire.fields(RemoteWire.readFrame(socket.inputStream))
-                check(RemoteWire.int(response, 2) == 200 && response.containsKey(expected)) { "Android TV menolak langkah pairing. Periksa Android TV Remote Service." }
-            }
-            val encoding = RemoteWire.number(1, 3) + RemoteWire.number(2, 6)
-            exchange(10, RemoteWire.text(1, "atvremote") + RemoteWire.text(2, "JagaBocil"), 11)
-            exchange(20, RemoteWire.bytes(1, encoding) + RemoteWire.number(3, 1), 20)
-            exchange(30, RemoteWire.bytes(1, encoding) + RemoteWire.number(2, 1), 31)
-            return GooglePair(target, socket, socket.session.peerCertificates[0] as X509Certificate, trust.fingerprint(), SystemClock.elapsedRealtime() + 90_000)
+            RemoteWire.requestPairingCode(socket.inputStream, socket.outputStream)
+            val session = socket.session
+            val client = session.localCertificates?.firstOrNull()?.publicKey as? RSAPublicKey
+            val server = session.peerCertificates.firstOrNull()?.publicKey as? RSAPublicKey
+            check(client != null && server != null) { "TV belum bertukar identitas RSA dengan HP. Periksa Android TV Remote Service." }
+            return GooglePair(target, socket, client, server, trust.fingerprint(), SystemClock.elapsedRealtime() + 90_000)
+        } catch (e: IOException) {
+            socket.close()
+            throw IllegalStateException("Android TV ($host) belum menyelesaikan permintaan kode. Mulai ulang TV, lalu tekan Hubungkan TV.", e)
         } catch (error: Exception) { socket.close(); throw error }
     }
-    private fun clientStore(): KeyStore {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (!store.containsAlias("jagabocil_google_tv")) {
-            KeyPairGenerator.getInstance("RSA", "AndroidKeyStore").apply {
-                initialize(KeyGenParameterSpec.Builder("jagabocil_google_tv", KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
-                    .setKeySize(2048).setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                    .setCertificateSubject(X500Principal("CN=JagaBocil"))
-                    .setCertificateSerialNumber(BigInteger.ONE).setCertificateNotBefore(Date(System.currentTimeMillis() - 86_400_000))
-                    .setCertificateNotAfter(Date(System.currentTimeMillis() + 10L * 365 * 86_400_000)).build())
-            }.generateKeyPair()
-        }
-        return store
-    }
-    private fun clientCertificate() = clientStore().getCertificate("jagabocil_google_tv") as X509Certificate
-    private fun ssl(trust: LocalTvTrust, clientIdentity: Boolean): SSLContext {
-        val managers = if (clientIdentity) KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(clientStore(), null) }.keyManagers else null
+    private fun ssl(trust: LocalTvTrust, identity: GoogleTvIdentity? = null): SSLContext {
+        val managers = identity?.let { arrayOf(GoogleTvIdentity.load(it)) }
         return SSLContext.getInstance("TLS").apply { init(managers, arrayOf(trust), null) }
     }
-    private fun connectTls(endpoint: Pair<Network, InetAddress>, port: Int, trust: LocalTvTrust, identity: Boolean): SSLSocket {
+    private fun connectTls(endpoint: Pair<Network, InetAddress>, port: Int, trust: LocalTvTrust, identity: GoogleTvIdentity): SSLSocket {
+        val factory = try {
+            ssl(trust, identity).socketFactory
+        } catch (error: java.security.GeneralSecurityException) {
+            throw IllegalStateException("HP gagal menyiapkan kunci untuk Android TV. Mulai ulang HP lalu coba lagi.", error)
+        } catch (error: java.security.ProviderException) {
+            throw IllegalStateException("HP gagal membuat kunci untuk Android TV. Mulai ulang HP lalu coba lagi.", error)
+        }
         val plain = endpoint.first.socketFactory.createSocket()
-        try {
+        val socket = try {
             plain.connect(InetSocketAddress(endpoint.second, port), 5000)
-            val socket = ssl(trust, identity).socketFactory.createSocket(plain, endpoint.second.hostAddress, port, true) as SSLSocket
-            try { socket.soTimeout = 8000; socket.startHandshake(); return socket }
-            catch (error: Exception) { socket.close(); throw error }
-        } catch (error: Exception) { plain.close(); throw error }
+            factory.createSocket(plain, endpoint.second.hostAddress, port, true) as SSLSocket
+        } catch (error: Exception) {
+            plain.close()
+            throw error
+        }
+        try {
+            socket.soTimeout = 8000
+            socket.startHandshake()
+            return socket
+        } catch (error: Exception) {
+            socket.close()
+            if (port == 6467 && error is IOException) {
+                throw javax.net.ssl.SSLHandshakeException("Pairing handshake failed").apply { initCause(error) }
+            }
+            throw error
+        }
     }
     private fun localWsClient(host: String, network: Network, trust: LocalTvTrust) =
-        OkHttpClient.Builder().socketFactory(network.socketFactory).sslSocketFactory(ssl(trust, false).socketFactory, trust)
+        OkHttpClient.Builder().socketFactory(network.socketFactory).sslSocketFactory(ssl(trust).socketFactory, trust)
             .hostnameVerifier { name, _ -> name == host }.proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
 
