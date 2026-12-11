@@ -40,26 +40,27 @@ import org.json.JSONObject
 interface TvCommand : Closeable { suspend fun send() }
 
 /** Direct LAN clients. Credentials never leave this phone. Pairing never sends a power key. */
-class TvWifiRemote(context: Context, private val wifi: WifiTv) {
+internal class TvWifiRemote(context: Context, private val wifi: WifiTv) {
     private val credentials = TvCredentials(context)
     private var pending: GooglePair? = null
-    fun paired(c: Child) = c.tvPlatform == "wol" || credentials.get(c) != null
-    fun forget(c: Child) { cancelPair(); credentials.forget(c) }
+    fun paired(target: TvTarget) = target.settings.wakeOnly || credentials.get(target) != null
+    fun forget(target: TvTarget) { cancelPair(); credentials.forget(target) }
     fun cancelPair() {
         val previous = pending; pending = null
         if (previous != null) kotlin.concurrent.thread(isDaemon = true, name = "tv-pair-close") { runCatching { previous.socket.close() } }
     }
 
-    suspend fun pair(c: Child): Boolean = withContext(Dispatchers.IO) {
+    suspend fun pair(target: TvTarget): Boolean = withContext(Dispatchers.IO) {
         cancelPair()
-        val endpoint = wifi.endpoint(c.tvHost)
-        when (c.tvPlatform) {
-            "androidtv" -> { pending = startGoogle(c, endpoint); false }
+        val tv = target.settings
+        val endpoint = wifi.endpoint(tv.tvHost)
+        when (tv.tvPlatform) {
+            "androidtv" -> { pending = startGoogle(target, endpoint); false }
             "samsung", "lg" -> {
                 val pin = LocalTvTrust(null)
-                connectWs(c.tvHost, c.tvPlatform, endpoint.first, pin, null, true).use { session ->
+                connectWs(tv.tvHost, tv.tvPlatform, endpoint.first, pin, null, true).use { session ->
                     val token = session.second
-                    credentials.save(c, JSONObject().put("pin", pin.fingerprint()).put("token", token))
+                    credentials.save(target, JSONObject().put("pin", pin.fingerprint()).put("token", token))
                 }
                 true
             }
@@ -74,66 +75,74 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
             RemoteWire.writeFrame(pair.socket.outputStream, RemoteWire.pairing(40, RemoteWire.bytes(1, secret)))
             val response = RemoteWire.fields(RemoteWire.readFrame(pair.socket.inputStream))
             check(RemoteWire.int(response, 2) == 200 && response.containsKey(41)) { "TV menolak kode pairing. Coba hubungkan ulang." }
-            credentials.save(pair.child, JSONObject().put("pin", pair.pin).put("token", ""))
+            credentials.save(pair.target, JSONObject().put("pin", pair.pin).put("token", ""))
         } finally { cancelPair() }
     }
 
-    suspend fun checkConnection(c: Child) = withContext(Dispatchers.IO) {
+    suspend fun checkConnection(target: TvTarget) = withContext(Dispatchers.IO) {
         // Open the same paired session used for power and close it without sending the command.
         try {
-            prepareConnected(c).use { }
+            prepareConnected(target).use { }
         } catch (error: IOException) {
             throw IllegalStateException("TV belum bisa dihubungi. Pastikan TV menyala dan periksa IP, Wi-Fi, serta pairing.", error)
         }
     }
-    suspend fun prepareRemoteKey(c: Child, key: TvRemoteKey): TvCommand {
-        require(c.tvTransport == "wifi" && c.tvPlatform != "wol") { "Wake-on-LAN hanya mendukung tombol power." }
+    suspend fun prepareRemoteKey(target: TvTarget, key: TvRemoteKey): TvCommand {
+        require(target.settings.tvTransport == "wifi" && !target.settings.wakeOnly) { "Wake-on-LAN hanya mendukung tombol power." }
         try {
-            return prepareConnected(c, key)
+            return prepareConnected(target, key)
         } catch (error: IOException) {
             throw IllegalStateException("TV belum bisa dihubungi. Pastikan TV menyala dan HP terhubung ke Wi-Fi TV.", error)
         }
     }
-    suspend fun prepare(c: Child): TvCommand {
-        try { return prepareConnected(c) }
+    suspend fun prepare(target: TvTarget): TvCommand {
+        val tv = target.settings
+        try { return prepareConnected(target) }
         catch (error: Exception) {
             // Wake only on an unreachable service, never after a failed identity or pairing check.
             val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
             val unavailable = causes.any { it is java.net.ConnectException || it is java.net.SocketTimeoutException || it is java.net.NoRouteToHostException }
             val identityFailure = causes.any { it is java.security.cert.CertificateException || it is javax.net.ssl.SSLException }
-            if (!unavailable || identityFailure || c.tvPlatform == "wol" || c.tvMac.isBlank() || !paired(c)) {
+            if (!unavailable || identityFailure || tv.wakeOnly || tv.tvMac.isBlank() || !paired(target)) {
                 if (error is java.io.IOException) throw IllegalStateException("TV belum bisa dihubungi. Periksa Wi-Fi, IP, dan pairing. Untuk TV standby, isi MAC dan aktifkan wake melalui jaringan jika didukung.", error)
                 throw error
             }
-            val target = wifi.prepare(c.tvMac)
+            val wake = wifi.prepare(tv.tvMac)
             return object : TvCommand {
-                override suspend fun send() = wifi.send(target)
+                override suspend fun send() = wifi.send(wake)
                 override fun close() {}
             }
         }
     }
-    internal fun pairedCredential(c: Child): JSONObject = credentials.get(c) ?: error("Hubungkan TV di HP ini dulu.")
+    fun pairedCredential(target: TvTarget): JSONObject = credentials.get(target) ?: error("Hubungkan TV di HP ini dulu.")
 
     internal suspend fun turnOff(platform: String, host: String, saved: JSONObject) {
         require(supportsTvWatchTimer("wifi", platform)) { "TV ini belum mendukung mati otomatis." }
         connectPaired(host, platform, saved, turnOff = true).use { it.send() }
     }
 
-    private suspend fun prepareConnected(c: Child, key: TvRemoteKey? = null): TvCommand {
-        if (c.tvPlatform == "wol") {
-            val target = wifi.prepare(c.tvMac)
+    suspend fun togglePower(target: TvTarget) {
+        val tv = target.settings
+        require(tv.tvPlatform == "samsung" || tv.tvPlatform == "androidtv") { "Pakai tombol Nyalakan TV atau Matikan TV." }
+        connectPaired(tv.tvHost, tv.tvPlatform, pairedCredential(target), togglePower = true).use { it.send() }
+    }
+
+    private suspend fun prepareConnected(target: TvTarget, key: TvRemoteKey? = null): TvCommand {
+        val tv = target.settings
+        if (tv.wakeOnly) {
+            val wake = wifi.prepare(tv.tvMac)
             return object : TvCommand {
-                override suspend fun send() = wifi.send(target)
+                override suspend fun send() = wifi.send(wake)
                 override fun close() {}
             }
         }
-        val saved = credentials.get(c) ?: error("Hubungkan TV di HP ini dulu. Nyalakan TV dengan remote fisik untuk pairing.")
-        return connectPaired(c.tvHost, c.tvPlatform, saved, key) { credentials.save(c, it) }
+        val saved = pairedCredential(target)
+        return connectPaired(tv.tvHost, tv.tvPlatform, saved, key) { credentials.save(target, it) }
     }
 
     private suspend fun connectPaired(
         host: String, platform: String, saved: JSONObject, key: TvRemoteKey? = null,
-        turnOff: Boolean = false, saveUpdated: ((JSONObject) -> Unit)? = null,
+        turnOff: Boolean = false, togglePower: Boolean = false, saveUpdated: ((JSONObject) -> Unit)? = null,
     ): TvCommand = withContext(Dispatchers.IO) {
         val endpoint = wifi.endpoint(host)
         val trust = LocalTvTrust(saved.getString("pin"))
@@ -164,6 +173,7 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
                         override suspend fun send() = withContext(Dispatchers.IO) {
                             val frame = when {
                                 turnOff -> RemoteWire.powerOff()
+                                togglePower -> RemoteWire.powerToggle()
                                 key != null -> RemoteWire.press(key)
                                 else -> RemoteWire.powerOn()
                             }
@@ -190,6 +200,7 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
                         if (platform == "samsung") {
                             val payload = when {
                                 turnOff -> TvMessages.samsungPowerOff()
+                                togglePower -> TvMessages.samsungPowerToggle()
                                 key != null -> TvMessages.samsungPress(key)
                                 else -> TvMessages.samsungPowerOn()
                             }
@@ -224,8 +235,8 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
         }
     }
 
-    private data class GooglePair(val child: Child, val socket: SSLSocket, val server: X509Certificate, val pin: String, val expires: Long)
-    private fun startGoogle(c: Child, endpoint: Pair<Network, InetAddress>): GooglePair {
+    private data class GooglePair(val target: TvTarget, val socket: SSLSocket, val server: X509Certificate, val pin: String, val expires: Long)
+    private fun startGoogle(target: TvTarget, endpoint: Pair<Network, InetAddress>): GooglePair {
         val trust = LocalTvTrust(null)
         val socket = connectTls(endpoint, 6467, trust, true)
         try {
@@ -238,7 +249,7 @@ class TvWifiRemote(context: Context, private val wifi: WifiTv) {
             exchange(10, RemoteWire.text(1, "atvremote") + RemoteWire.text(2, "JagaBocil"), 11)
             exchange(20, RemoteWire.bytes(1, encoding) + RemoteWire.number(3, 1), 20)
             exchange(30, RemoteWire.bytes(1, encoding) + RemoteWire.number(2, 1), 31)
-            return GooglePair(c, socket, socket.session.peerCertificates[0] as X509Certificate, trust.fingerprint(), SystemClock.elapsedRealtime() + 90_000)
+            return GooglePair(target, socket, socket.session.peerCertificates[0] as X509Certificate, trust.fingerprint(), SystemClock.elapsedRealtime() + 90_000)
         } catch (error: Exception) { socket.close(); throw error }
     }
     private fun clientStore(): KeyStore {

@@ -49,13 +49,13 @@ enum class TvRemoteKey(
     Blue("Biru", KeyEvent.KEYCODE_PROG_BLUE, "KEY_BLUE", 0xE0E06897, 0x20DF8679, lgButton = "BLUE"),
     ;
 
-    internal fun availableFor(child: Child) = when (child.tvTransport) {
-        "infrared" -> when (child.tvBrand) {
+    internal fun availableFor(tv: TvSettings) = when (tv.tvTransport) {
+        "infrared" -> when (tv.tvBrand) {
             "samsung" -> samsungIr != null
             "lg" -> lgIr != null
             else -> false
         }
-        "wifi" -> supportsTvWatchTimer(child.tvTransport, child.tvPlatform)
+        "wifi" -> supportsTvWatchTimer(tv.tvTransport, tv.tvPlatform)
         else -> false
     }
 }

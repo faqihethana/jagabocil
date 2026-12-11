@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 object TvMessages {
     fun samsungPowerOn() = samsungClick("KEY_POWERON")
     fun samsungPowerOff() = samsungClick("KEY_POWEROFF")
+    fun samsungPowerToggle() = samsungClick("KEY_POWER")
     fun samsungPress(key: TvRemoteKey) = samsungClick(key.samsungKey)
     private fun samsungClick(code: String) = buildJsonObject {
         put("method", "ms.remote.control")

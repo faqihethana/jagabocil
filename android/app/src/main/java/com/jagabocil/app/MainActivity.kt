@@ -121,10 +121,7 @@ class MainActivity : FragmentActivity() {
             vm.screen.startsWith("reading-task:") -> if (!vm.busy) vm.screen = readingTaskReturn(vm.screen)
             vm.screen.startsWith("settings:") -> if (!vm.busy) vm.screen = "child-profile:${vm.screen.substringAfter(':')}"
             vm.screen.startsWith("child-profile:") -> vm.screen = "family"
-            vm.screen.startsWith("parent-remote:") -> if (!vm.busy) {
-                vm.cancelTvPair()
-                vm.screen = "child-profile:${vm.screen.substringAfter(':')}"
-            }
+            vm.screen == "parent-remote" || vm.screen.startsWith("parent-remote:") -> vm.leaveParentTvRemote()
             vm.screen == "account" || vm.screen == "biometric-settings" -> vm.closeAccountSettings()
             vm.screen == "account-picker" -> vm.closeAccountPicker()
             vm.screen == "books" -> vm.closeBooks()
@@ -197,9 +194,10 @@ class MainActivity : FragmentActivity() {
                     TextButton(onClick = { vm.openBooks() }) { Text("Buka rak buku") }
                 }
                 vm.screen == "tv-setup" && data.role == "child" -> TvSetupScreen(vm, data)
+                vm.screen == "parent-remote" && data.role == "parent" -> ParentTvRemote(vm, child = null, children = data.children)
                 vm.screen.startsWith("parent-remote:") && data.role == "parent" -> {
                     val child = data.children.find { it.id == vm.screen.substringAfter(':') }
-                    if (child != null) ParentTvRemote(vm, child)
+                    if (child != null) ParentTvRemote(vm, child, data.children)
                     else LaunchedEffect(Unit) { vm.screen = "family" }
                 }
                 vm.screen.startsWith("review:") && data.role == "parent" -> ReviewScreen(vm, data)
@@ -404,6 +402,8 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
 
 @Composable private fun ParentHome(vm: AppViewModel, data: Dashboard) {
     val pending = data.recitations.filter { it.status == "pending" }
+    TaskLink("Remote TV", "Power, navigasi, volume, dan saluran", Icons.Outlined.SettingsRemote, Mint,
+        enabled = !vm.busy, onClick = vm::openParentTvRemote)
     if (data.children.isEmpty()) {
         ReadingBanner(null, "Buat akun anak", "Setelah akun siap, kamu bisa memilih tugas bacaan untuk anak.",
             accent = Peach, illustrated = true)
@@ -585,7 +585,7 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
             "Izin TV ${child.unlockMinutes} menit · Bantuan AI ${if (child.aiConsent) "aktif" else "nonaktif"}",
             Icons.Outlined.Tv, Mint, enabled = !vm.busy) { vm.screen = "settings:${child.id}" }
         TaskLink("Remote TV orang tua", "Kontrol TV yang dipakai ${child.name}", Icons.Outlined.SettingsRemote, Sky,
-            enabled = !vm.busy) { vm.screen = "parent-remote:${child.id}" }
+            enabled = !vm.busy) { vm.openProfileTvRemote(child) }
         TaskLink(if (child.username == null) "Siapkan login anak" else "Ubah login anak",
             child.username?.let { "@$it" } ?: "Buat username dan kata sandi",
             Icons.Outlined.Person, Rose, enabled = !vm.busy) { editingAccount = true }
@@ -782,7 +782,7 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     if (revoke) AlertDialog(onDismissRequest = { revoke = false }, title = { Text("Putuskan perangkat anak?") }, text = { Text("Semua HP ${child.name} perlu masuk lagi. Izin TV yang belum dipakai ikut dicabut.") }, confirmButton = { TextButton(onClick = { revoke = false; vm.revoke(child.id) }) { Text("Putuskan") } }, dismissButton = { TextButton(onClick = { revoke = false }) { Text("Batal") } })
 }
 
-@Composable private fun TvDiscoveryDialog(vm: AppViewModel, onDismiss: () -> Unit, onSelect: (DiscoveredTv) -> Unit) {
+@Composable internal fun TvDiscoveryDialog(vm: AppViewModel, onDismiss: () -> Unit, onSelect: (DiscoveredTv) -> Unit) {
     var result by remember { mutableStateOf<Result<List<DiscoveredTv>>?>(null) }
     var search by remember { mutableIntStateOf(0) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -869,7 +869,11 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
         }
         TaskLink("Cari TV di Wi-Fi", "Pilih dari TV yang ditemukan.", Icons.Outlined.Search, Mint, enabled = !vm.busy) { searching = true }
         TextButton(onClick = { manual = !manual }, enabled = !vm.busy) { Text(if (manual) "Tutup opsi TV" else "Opsi TV lainnya") }
-        if (manual) ManualChildTv(vm, child)
+        if (manual) key(child.tvRevision) {
+            TvSettingsEditor(vm, child.tvTarget().settings.takeUnless { child.awaitsTv }) { settings ->
+                vm.saveTv(settings, connect = !settings.infrared && !settings.wakeOnly)
+            }
+        }
     }
     if (searching) TvDiscoveryDialog(vm, onDismiss = { searching = false }) { tv ->
         searching = false
@@ -900,16 +904,16 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     }
 }
 
-@Composable private fun ManualChildTv(vm: AppViewModel, child: Child) {
-    var transport by rememberSaveable(child.tvRevision) {
-        mutableStateOf(if (child.awaitsTv || !vm.infrared.available) "wifi" else child.tvTransport)
+@Composable internal fun TvSettingsEditor(vm: AppViewModel, initial: TvSettings?, onSave: (TvSettings) -> Unit) {
+    var transport by rememberSaveable(initial) {
+        mutableStateOf(if (!vm.infrared.available) "wifi" else initial?.tvTransport ?: "wifi")
     }
-    var brand by rememberSaveable(child.tvRevision) { mutableStateOf(if (child.tvBrand == "lg") "lg" else "samsung") }
-    var platform by rememberSaveable(child.tvRevision) {
-        mutableStateOf(if (child.tvTransport == "infrared") "androidtv" else child.tvPlatform)
+    var brand by rememberSaveable(initial) { mutableStateOf(if (initial?.tvBrand == "lg") "lg" else "samsung") }
+    var platform by rememberSaveable(initial) {
+        mutableStateOf(initial?.takeUnless { it.infrared }?.tvPlatform ?: "androidtv")
     }
-    var host by rememberSaveable(child.tvRevision) { mutableStateOf(child.tvHost) }
-    var mac by rememberSaveable(child.tvRevision) { mutableStateOf(child.tvMac) }
+    var host by rememberSaveable(initial) { mutableStateOf(initial?.tvHost.orEmpty()) }
+    var mac by rememberSaveable(initial) { mutableStateOf(initial?.tvMac.orEmpty()) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (vm.infrared.available) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Choice("Wi-Fi manual", transport == "wifi", Modifier.weight(1f)) { transport = "wifi" }
@@ -935,7 +939,7 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
             onClick = {
                 val settings = if (transport == "infrared") TvSettings(brand, "infrared", "wol", "", "")
                     else TvSettings("none", "wifi", platform, if (platform == "wol") "" else host, mac)
-                vm.saveTv(settings, connect = transport == "wifi" && platform != "wol")
+                onSave(settings)
             },
             enabled = valid && !vm.busy,
             modifier = Modifier.fillMaxWidth(),

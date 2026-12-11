@@ -54,6 +54,7 @@ object RemoteWire {
     private fun shortPress(code: Int) = bytes(10, number(1, code) + number(2, 3))
     fun powerOn() = shortPress(224) // KEYCODE_WAKEUP
     fun powerOff() = shortPress(223) // KEYCODE_SLEEP
+    fun powerToggle() = shortPress(26) // KEYCODE_POWER
     fun press(key: TvRemoteKey) = shortPress(key.androidCode)
     fun secret(client: RSAPublicKey, server: RSAPublicKey, code: String): ByteArray {
         require(Regex("^[0-9a-fA-F]{6}$").matches(code)) { "Masukkan enam karakter kode dari layar Android TV." }

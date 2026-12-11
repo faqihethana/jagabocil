@@ -95,7 +95,13 @@ internal fun Recitation.readingTitle(quran: QuranLibrary) =
     val tvPlatform: String,
     val tvHost: String,
     val tvMac: String,
-)
+) {
+    val infrared get() = tvTransport == "infrared"
+    val wakeOnly get() = tvTransport == "wifi" && tvPlatform == "wol"
+    val supportsToggle get() = infrared || tvTransport == "wifi" && tvPlatform in listOf("androidtv", "samsung")
+}
+internal data class TvTarget(val credentialScope: String, val settings: TvSettings)
+internal fun Child.tvTarget() = TvTarget(id, TvSettings(tvBrand, tvTransport, tvPlatform, tvHost, tvMac))
 @Serializable internal data class PowerRequest(val recitationId: String, val tvTransport: String, val tvRevision: Int? = null, val watchTimerReady: Boolean = false)
 @Serializable data class Health(val ok: Boolean, val aiAvailable: Boolean, val surahs: List<Surah>)
 @Serializable data class Policy(
