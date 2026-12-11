@@ -17,7 +17,7 @@ export function schemaName(value = 'jagabocil') {
 }
 export function postgresSql(sql: string, schema: string) {
   // Only application-owned, static statements use this adapter. Never interpolate user SQL.
-  const qualified = sql.replace(/\b(parents|children|tokens|recitations|billing_orders|generated_books)\b/g, name => `${schemaName(schema)}."${name}"`);
+  const qualified = sql.replace(/\b(parents|children|tokens|recitations|billing_orders|generated_books|recording_deletions)\b/g, name => `${schemaName(schema)}."${name}"`);
   let index = 0, quoted = false, output = '';
   for (let i = 0; i < qualified.length; i++) {
     const ch = qualified[i]!;
@@ -28,7 +28,7 @@ export function postgresSql(sql: string, schema: string) {
   return output;
 }
 
-const schemaVersion = 9;
+const schemaVersion = 11;
 
 export const migration = (schema: string) => {
   const s = schemaName(schema);
@@ -129,6 +129,22 @@ export const migration = (schema: string) => {
       ALTER TABLE ${s}.recitations ADD COLUMN IF NOT EXISTS last_ayah INTEGER;
       CREATE UNIQUE INDEX IF NOT EXISTS recitations_active_task ON ${s}.recitations(child_id,task_cycle,task_id)
         WHERE task_id IS NOT NULL AND status IN ('uploading','pending','approved');
+      INSERT INTO ${s}.schema_migrations(version) VALUES(9) ON CONFLICT DO NOTHING;
+    END;
+    $migration$`,
+    `DO $migration$
+    BEGIN
+      CREATE TABLE IF NOT EXISTS ${s}.recording_deletions(
+        path TEXT PRIMARY KEY, child_id TEXT NOT NULL, delete_after BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS recording_deletions_child ON ${s}.recording_deletions(child_id);
+      INSERT INTO ${s}.schema_migrations(version) VALUES(10) ON CONFLICT DO NOTHING;
+    END;
+    $migration$`,
+    `DO $migration$
+    BEGIN
+      ALTER TABLE ${s}.children ADD COLUMN IF NOT EXISTS tv_watch_minutes INTEGER CONSTRAINT children_watch_timer
+        CHECK (tv_watch_minutes IS NULL OR (tv_watch_minutes BETWEEN 1 AND 240 AND tv_transport='wifi' AND tv_platform IN ('androidtv','samsung','lg')));
       INSERT INTO ${s}.schema_migrations(version) VALUES(${schemaVersion}) ON CONFLICT DO NOTHING;
     END;
     $migration$`,

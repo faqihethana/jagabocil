@@ -15,6 +15,7 @@ import { wav, multipart } from './fixtures.js';
 // Local S3 wire fixture: real AWS SDK signing/HTTP/body handling, no AWS credentials or objects.
 const objects = new Map<string, Buffer>();
 let publicRead = false, failPut = false, failDelete = false;
+let pauseUpload: (() => Promise<void>) | undefined;
 const requests: { method: string; key: string; encryption?: string; cache?: string }[] = [];
 const service = createServer(async (req, res) => {
   const key = decodeURIComponent(new URL(req.url!, 'http://localhost').pathname).slice('/test-bucket/'.length);
@@ -23,6 +24,7 @@ const service = createServer(async (req, res) => {
   if (denied) { res.writeHead(403, { 'content-type': 'application/xml' }); res.end('<Error><Code>AccessDenied</Code><Message>Denied</Message></Error>'); return; }
   if (req.method === 'PUT') {
     const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    await pauseUpload?.();
     objects.set(key, Buffer.concat(chunks)); res.writeHead(200, { ETag: '"fixture"' }); res.end();
   } else if (req.method === 'GET' && objects.has(key)) {
     const bytes = objects.get(key)!; res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': bytes.length }); res.end(bytes);
@@ -44,9 +46,9 @@ let now = Date.now();
 let app = await createApp({ dataDir: root, database, recordings, now: () => now });
 let parent: string, child: string, outsider: string, childId: string;
 const api = (method: 'GET'|'POST'|'PUT'|'DELETE', url: string, token: string, payload?: unknown) => app.inject({ method, url, headers: token ? { authorization: `Bearer ${token}` } : {}, payload });
-const upload = () => {
+const upload = (token = child) => {
   const parts = multipart(wav(11));
-  return app.inject({ method: 'POST', url: '/recitations', payload: parts.payload, headers: { ...parts.headers, authorization: `Bearer ${child}` } });
+  return app.inject({ method: 'POST', url: '/recitations', payload: parts.payload, headers: { ...parts.headers, authorization: `Bearer ${token}` } });
 };
 before(async () => {
   parent = (await api('POST', '/auth/register', '', { username: 'Ayah', password: 'kata-sandi-kuat' })).json().token;
@@ -117,4 +119,66 @@ test('retention keeps metadata on S3 deletion failure and retries after restart'
   await app.close(); failDelete = false; database = await openDb();
   app = await createApp({ dataDir: root, database, recordings, now: () => now });
   assert.equal((await database.all('SELECT id FROM recitations')).length, 0);
+});
+test('only the owning parent can delete a child, and failed S3 removal retries after restart', async () => {
+  const account = { name: 'Profil dihapus', username: 'anak-hapus', password: '1234' };
+  const profile = (await api('POST', '/children/accounts', parent, account)).json().child;
+  const token = (await api('POST', '/auth/child/login', '', account)).json().token;
+  await api('PUT', `/children/${profile.id}/policy`, parent, { mode: 'manual', surahId: '112', minSeconds: 10, unlockMinutes: 15, tvBrand: 'lg', aiConsent: false });
+  await database.change('INSERT INTO generated_books(id,child_id,template_id,title,text) VALUES(?,?,?,?,?)',
+    randomUUID(), profile.id, 'kucing-di-teras', 'Judul', 'Cerita');
+  const sent = await upload(token);
+  assert.equal(sent.statusCode, 201);
+  const rec = sent.json().recitation.id;
+  assert.equal((await api('POST', `/recitations/${rec}/review`, parent, { decision: 'approve' })).statusCode, 200);
+  const url = `/children/${profile.id}`;
+  assert.equal((await api('DELETE', url, '')).statusCode, 401);
+  assert.equal((await api('DELETE', url, token)).statusCode, 403);
+  assert.equal((await api('DELETE', url, outsider)).statusCode, 404);
+  failDelete = true;
+  try {
+    assert.equal((await api('DELETE', url, parent)).statusCode, 200);
+    assert.equal((await api('DELETE', url, parent)).statusCode, 404);
+    const dashboard = (await api('GET', '/dashboard', parent)).json();
+    assert.deepEqual(dashboard.children.map((entry: { id: string }) => entry.id), [childId]);
+    assert.deepEqual(dashboard.recitations, []);
+    assert.equal((await api('GET', '/dashboard', token)).statusCode, 401);
+    assert.equal((await api('POST', '/auth/child/login', '', account)).statusCode, 401);
+    assert.equal((await api('POST', '/tv/authorize', token, { recitationId: rec })).statusCode, 401);
+    assert.equal((await api('GET', `/recitations/${rec}/audio`, parent)).statusCode, 404);
+    assert.deepEqual(await database.all('SELECT id FROM generated_books WHERE child_id=?', profile.id), []);
+    assert.deepEqual(await database.all('SELECT hash FROM tokens WHERE subject_id=?', profile.id), []);
+    assert.equal((await database.all('SELECT path FROM recording_deletions WHERE child_id=?', profile.id)).length, 1);
+    assert.equal(objects.size, 1);
+    assert.equal((await api('POST', '/children/accounts', parent, account)).statusCode, 201);
+    await app.close();
+  } finally { failDelete = false; }
+  database = await openDb();
+  app = await createApp({ dataDir: root, database, recordings, now: () => now });
+  assert.equal(objects.size, 0);
+  assert.deepEqual(await database.all('SELECT path FROM recording_deletions'), []);
+});
+test('deleting a legacy profile during upload cannot leave a recording or a usable pairing code', { timeout: 10_000 }, async () => {
+  const { child: profile, pairing } = (await api('POST', '/children', parent, { name: 'Profil lama' })).json();
+  const token = (await api('POST', '/pair', '', { code: pairing.code })).json().token;
+  const newPairing = (await api('POST', `/children/${profile.id}/pairing`, parent)).json().pairing;
+  await api('PUT', `/children/${profile.id}/policy`, parent, { mode: 'manual', surahId: '112', minSeconds: 10, unlockMinutes: 15, tvBrand: 'lg', aiConsent: false });
+  const started = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  pauseUpload = async () => { started.resolve(); await released.promise; };
+  const sent = upload(token);
+  try {
+    await Promise.race([started.promise, sent.then(result => assert.fail(`Upload returned ${result.statusCode} before reaching S3`))]);
+    assert.equal((await api('DELETE', `/children/${profile.id}`, parent)).statusCode, 200);
+    assert.equal((await api('POST', '/pair', '', { code: newPairing.code })).statusCode, 400);
+    assert.equal((await api('GET', '/dashboard', token)).statusCode, 401);
+    assert.equal((await database.all('SELECT path FROM recording_deletions WHERE child_id=? AND delete_after>?', profile.id, now)).length, 1);
+  } finally {
+    pauseUpload = undefined;
+    released.resolve();
+    await sent;
+  }
+  assert.equal((await sent).statusCode, 409);
+  assert.equal(objects.size, 0);
+  assert.deepEqual(await database.all('SELECT id FROM recitations WHERE child_id=?', profile.id), []);
 });

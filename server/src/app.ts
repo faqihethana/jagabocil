@@ -24,6 +24,7 @@ const day = 86_400_000;
 const sessionDuration = 30 * day;
 const pairingDuration = 10 * 60_000;
 const setupDuration = 10 * 60_000;
+const uploadCleanupGrace = 60_000;
 const tvSettings = z.object({
   tvBrand: z.enum(['none', 'samsung', 'lg']),
   tvTransport: z.enum(['infrared', 'wifi']).default('infrared'),
@@ -38,7 +39,7 @@ function isPrivateIpv4(host: string) {
 }
 type TokenRole = 'parent' | 'child' | 'child_account';
 type Actor = { role: 'parent' | 'child'; accountLogin: boolean; id: string; authRevision: number; tokenHash: string; expires: number };
-type Child = { id: string; parent_id: string; name: string; username: string | null; mode: string; surah_id: string; min_seconds: number; unlock_minutes: number; tv_brand: string; tv_transport: string; tv_mac: string; tv_platform: string; tv_host: string; ai_consent: number; revision: number; pair_hash: string | null; pair_expires: number | null; book_title: string; book_text: string; reading_assignment: 'free' | 'quran' | 'book' | 'plan'; reading_tasks: string; reading_cycle: number };
+type Child = { id: string; parent_id: string; name: string; username: string | null; mode: string; surah_id: string; min_seconds: number; unlock_minutes: number; tv_brand: string; tv_transport: string; tv_mac: string; tv_platform: string; tv_host: string; tv_watch_minutes: number | null; ai_consent: number; revision: number; pair_hash: string | null; pair_expires: number | null; book_title: string; book_text: string; reading_assignment: 'free' | 'quran' | 'book' | 'plan'; reading_tasks: string; reading_cycle: number };
 type Recitation = { id: string; child_id: string; surah_id: string; status: string; duration: number; path: string; mime: string; created_at: number; ready_at: number | null; reviewed_at: number | null; expires_at: number | null; used_at: number | null; feedback: string; reviewer: string | null; reading_kind: 'quran' | 'book'; book_title: string | null; reference_text: string | null; transcript: string | null; match_score: number | null; transcript_available?: boolean | number; task_id: string | null; task_cycle: number | null; first_ayah: number | null; last_ayah: number | null };
 const tasksFor = (child: Child): ReadingTask[] => JSON.parse(child.reading_tasks);
 // Earlier consent versions covered a different data policy or provider.
@@ -48,6 +49,8 @@ const publicStory = (book: GeneratedBook) => ({ id: book.id, templateId: book.te
 type Options = { dataDir: string; database: Database; recordings?: RecordingStore; transcribe?: Transcribe; writeStory?: WriteStory; logger?: boolean; now?: () => number; midtrans?: Midtrans };
 class HttpError extends Error { constructor(public statusCode: number, message: string) { super(message); } }
 const fail = (code: number, message: string): never => { throw new HttpError(code, message); };
+const supportsTvTimer = (transport: string, platform: string) => transport === 'wifi' && ['androidtv', 'samsung', 'lg'].includes(platform);
+const unsupportedTvTimer = 'Timer mati otomatis memerlukan Android TV, Samsung Tizen, atau LG webOS lewat Wi-Fi.';
 
 function validateTv(p: z.infer<typeof tvSettings>) {
   if ((p.tvTransport === 'wifi' && p.tvPlatform === 'wol' || p.tvMac) &&
@@ -108,10 +111,10 @@ export async function createApp(options: Options) {
     const token = randomBytes(32).toString('base64url');
     const expiration = now() + sessionDuration;
     if (role === 'child') {
-      const inserted = await change('INSERT INTO tokens(hash,role,subject_id,expires,auth_revision) SELECT ?,?,?,?,revision FROM children WHERE id=? AND revision=? AND username IS NULL', digest(token), role, id, expiration, id, revision);
+      const inserted = await change('INSERT INTO tokens(hash,role,subject_id,expires,auth_revision) SELECT ?,?,?,?,revision FROM children WHERE id=? AND revision=? AND username IS NULL FOR KEY SHARE', digest(token), role, id, expiration, id, revision);
       if (!inserted.changes) return fail(409, 'Perangkat dicabut saat pairing. Minta kode baru ke orang tua.');
     } else if (role === 'child_account') {
-      const inserted = await change('INSERT INTO tokens(hash,role,subject_id,expires,auth_revision) SELECT ?,?,?,?,account_revision FROM children WHERE id=? AND account_revision=?',
+      const inserted = await change('INSERT INTO tokens(hash,role,subject_id,expires,auth_revision) SELECT ?,?,?,?,account_revision FROM children WHERE id=? AND account_revision=? FOR KEY SHARE',
         digest(token), role, id, expiration, id, revision);
       if (!inserted.changes) return fail(409, 'Login anak baru saja diperbarui. Silakan masuk lagi.');
     } else {
@@ -133,7 +136,7 @@ export async function createApp(options: Options) {
     return rec;
   }
   const paramId = (req: FastifyRequest) => z.object({ id: z.string().uuid() }).parse(req.params).id;
-  const publicChild = (c: Child, extended = true) => ({ id: c.id, name: c.name, username: c.username, mode: c.mode === 'ai' && !hasAiConsent(c) ? 'manual' : c.mode, surahId: c.surah_id, minSeconds: c.min_seconds, unlockMinutes: c.unlock_minutes, tvBrand: c.tv_brand, tvTransport: c.tv_transport, tvMac: c.tv_mac, tvPlatform: c.tv_platform, tvHost: c.tv_host, tvRevision: c.revision, aiConsent: hasAiConsent(c), readingAssignment: c.reading_assignment, bookReading: extended && c.book_title ? { title: c.book_title, text: c.book_text } : undefined, readingTasks: extended ? tasksFor(c) : undefined, readingCycle: c.reading_cycle });
+  const publicChild = (c: Child, extended = true) => ({ id: c.id, name: c.name, username: c.username, mode: c.mode === 'ai' && !hasAiConsent(c) ? 'manual' : c.mode, surahId: c.surah_id, minSeconds: c.min_seconds, unlockMinutes: c.unlock_minutes, tvBrand: c.tv_brand, tvTransport: c.tv_transport, tvMac: c.tv_mac, tvPlatform: c.tv_platform, tvHost: c.tv_host, tvWatchMinutes: c.tv_watch_minutes, tvRevision: c.revision, aiConsent: hasAiConsent(c), readingAssignment: c.reading_assignment, bookReading: extended && c.book_title ? { title: c.book_title, text: c.book_text } : undefined, readingTasks: extended ? tasksFor(c) : undefined, readingCycle: c.reading_cycle });
   const publicRec = (r: Recitation) => ({ id: r.id, childId: r.child_id, surahId: r.surah_id, status: r.status, duration: r.duration, createdAt: r.created_at, readyAt: r.ready_at, reviewedAt: r.reviewed_at, expiresAt: r.expires_at, usedAt: r.used_at, feedback: r.feedback, reviewer: r.reviewer, readingKind: r.reading_kind, bookTitle: r.book_title, hasTranscript: Boolean(r.transcript_available ?? r.transcript), matchScore: r.match_score, taskId: r.task_id, taskCycle: r.task_cycle, firstAyah: r.first_ayah, lastAyah: r.last_ayah });
   async function readingRound(child: Child) {
     const current = await all<Recitation>(`SELECT * FROM recitations WHERE child_id=? AND task_cycle=? AND task_id IS NOT NULL
@@ -149,13 +152,24 @@ export async function createApp(options: Options) {
   const awaitingTv = (c: Child) => c.tv_transport === 'infrared' && c.tv_brand === 'none';
   // The capability belongs to a recently paired device and the policy revision it received.
   const tvSetupUntil = (a: Actor) => a.expires - sessionDuration + setupDuration;
-  const powerPermit = (c: Child) => ({ authorized: true, tvBrand: c.tv_brand, tvTransport: c.tv_transport, tvMac: c.tv_mac, tvPlatform: c.tv_platform, tvHost: c.tv_host, expiresAt: now() + 10_000 });
+  const powerPermit = (c: Child) => ({ authorized: true, tvBrand: c.tv_brand, tvTransport: c.tv_transport, tvMac: c.tv_mac, tvPlatform: c.tv_platform, tvHost: c.tv_host, tvWatchMinutes: c.tv_watch_minutes, expiresAt: now() + 10_000 });
   async function pairing(id: string) {
     let code: string;
     do { code = String(randomInt(100_000, 1_000_000)); } while ((await one('SELECT id FROM children WHERE pair_hash=?', digest(code))));
     const expiresAt = now() + pairingDuration;
     await change('UPDATE children SET pair_hash=?,pair_expires=? WHERE id=?', digest(code), expiresAt, id);
     return { code, expiresAt };
+  }
+  async function cleanupDeletedProfileAudio(childId?: string) {
+    const pending = childId
+      ? await all<{ path: string }>('SELECT path FROM recording_deletions WHERE delete_after<=? AND child_id=?', now(), childId)
+      : await all<{ path: string }>('SELECT path FROM recording_deletions WHERE delete_after<=?', now());
+    for (const { path } of pending) {
+      try {
+        await recordings.remove(path);
+        await change('DELETE FROM recording_deletions WHERE path=?', path);
+      } catch (error) { app.log.error({ err: error }, 'Profile audio cleanup will retry'); }
+    }
   }
   async function cleanup() {
     for (const r of (await all<Recitation>("SELECT * FROM recitations WHERE created_at<? OR status='deleting'", now() - 7 * day))) {
@@ -166,6 +180,7 @@ export async function createApp(options: Options) {
     }
     await change('DELETE FROM tokens WHERE expires<=?', now());
     await change('UPDATE children SET pair_hash=NULL,pair_expires=NULL WHERE pair_expires<=?', now());
+    await cleanupDeletedProfileAudio();
   }
   await cleanup();
   const cleanupTimer = setInterval(() => { void cleanup().catch(e => app.log.error(e)); }, 3_600_000);
@@ -264,6 +279,24 @@ export async function createApp(options: Options) {
     }
     return reply.code(201).send({ child: publicChild(await childFor(a, id)) });
   });
+  app.delete('/children/:id', async req => {
+    const a = await actor(req, 'parent');
+    const { id } = await childFor(a, paramId(req));
+    const at = now();
+    await db.batch([
+      // Wait for inserts that hold a key-share lock before collecting audio and deleting the profile.
+      { sql: 'SELECT id FROM children WHERE id=? FOR UPDATE', values: [id] },
+      { sql: `WITH removed AS (DELETE FROM recitations WHERE child_id=? RETURNING path,status)
+        INSERT INTO recording_deletions(path,child_id,delete_after)
+        SELECT path,?,CASE WHEN status IN ('uploading','failed') THEN ?::bigint ELSE ?::bigint END FROM removed`,
+      values: [id, id, at + uploadCleanupGrace, at] },
+      { sql: "DELETE FROM tokens WHERE subject_id=? AND (role='child' OR role='child_account')", values: [id] },
+      { sql: 'DELETE FROM children WHERE id=? AND parent_id=?', values: [id, a.id] },
+    ]);
+    // An in-flight write may finish after deletion. Its reference stays queued beyond the storage timeout.
+    void cleanupDeletedProfileAudio(id).catch(error => app.log.error(error));
+    return { ok: true };
+  });
   app.put('/children/:id/account', async req => {
     const a = await actor(req, 'parent'); const c = await childFor(a, paramId(req));
     const { username, password } = registration.parse(req.body);
@@ -306,25 +339,32 @@ export async function createApp(options: Options) {
     const p = tvSettings.extend({
       mode: z.enum(['manual', 'ai']), surahId: z.string().refine(isTaskSurah), minSeconds: z.number().int().min(10).max(120),
       unlockMinutes: z.number().int().min(1).max(60), aiConsent: z.boolean(), transcriptConsent: z.boolean().optional(),
+      tvWatchMinutes: z.number().int().min(1).max(240).nullable().optional(),
       bookReading: z.object({ title: z.string().trim().max(80), text: z.string().trim().max(1600) }).optional(),
     }).parse(req.body);
     validateTv(p);
+    const watchMinutes = p.tvWatchMinutes === undefined ? c.tv_watch_minutes : p.tvWatchMinutes;
+    if (watchMinutes !== null && !supportsTvTimer(p.tvTransport, p.tvPlatform)) return fail(400, unsupportedTvTimer);
     if (p.mode === 'ai' && (!p.aiConsent || !p.transcriptConsent || !aiProvider)) return fail(400, 'Aktifkan izin pengiriman audio dan penyimpanan transkripsi di aplikasi terbaru.');
     const book = p.bookReading;
     if (book && (book.title || book.text) && (!book.title || readingWords(book.text).length < 8)) {
       return fail(400, 'Masukkan judul buku dan kutipan dengan minimal 8 kata.');
     }
     const consent = p.mode === 'ai' && aiProvider ? deepSeekConsent : 0;
-    await db.batch([
+    try { await db.batch([
       { sql: `UPDATE children SET mode=?,surah_id=CASE WHEN reading_assignment='quran' THEN surah_id ELSE ? END,
         min_seconds=?,unlock_minutes=?,tv_brand=?,ai_consent=?,tv_transport=?,tv_mac=?,tv_platform=?,tv_host=?,
+        tv_watch_minutes=CASE WHEN ?=1 THEN ?::integer ELSE tv_watch_minutes END,
         book_title=CASE WHEN reading_assignment='book' THEN book_title ELSE COALESCE(?,book_title) END,
         book_text=CASE WHEN reading_assignment='book' THEN book_text ELSE COALESCE(?,book_text) END,
-        revision=revision+1 WHERE id=?`, values: [p.mode, p.surahId, p.minSeconds, p.unlockMinutes, p.tvBrand, consent, p.tvTransport, p.tvMac, p.tvPlatform, p.tvHost, book?.title ?? null, book?.text ?? null, c.id] },
+        revision=revision+1 WHERE id=?`, values: [p.mode, p.surahId, p.minSeconds, p.unlockMinutes, p.tvBrand, consent, p.tvTransport, p.tvMac, p.tvPlatform, p.tvHost, Number(p.tvWatchMinutes !== undefined), p.tvWatchMinutes ?? null, book?.title ?? null, book?.text ?? null, c.id] },
       { sql: `UPDATE recitations SET status='rejected',reviewed_at=NULL,feedback='Aturan diperbarui. Yuk, rekam bacaan baru.'
         WHERE child_id=? AND used_at IS NULL AND status IN ('pending','approved')
         AND (task_cycle IS NULL OR task_cycle=(SELECT reading_cycle FROM children WHERE id=?))`, values: [c.id, c.id] },
-    ]);
+    ]); } catch (error) {
+      if ((error as { constraint?: string }).constraint === 'children_watch_timer') return fail(409, unsupportedTvTimer);
+      throw error;
+    }
     return { child: publicChild((await childFor(a, c.id)), true) };
   });
   app.put('/children/:id/reading-task', async req => {
@@ -410,7 +450,7 @@ export async function createApp(options: Options) {
     const recs = a.role === 'parent'
       ? await all<Recitation>(`${recitationSummary} JOIN children c ON c.id=r.child_id WHERE c.parent_id=? ${visible} ORDER BY r.created_at DESC LIMIT 100`, a.id, Number(extended))
       : await all<Recitation>(`${recitationSummary} WHERE r.child_id=? ${visible} ORDER BY r.created_at DESC LIMIT 50`, a.id, Number(extended));
-    const parent = a.role === 'parent' ? await one<{ name: string; recovery_hash: string | null }>('SELECT name,recovery_hash FROM parents WHERE id=?', a.id) : undefined;
+    const parent = a.role === 'parent' ? await one<{ name: string; username: string; recovery_hash: string | null }>('SELECT name,username,recovery_hash FROM parents WHERE id=?', a.id) : undefined;
     const localQuran = query.quran === 'local';
     const surahs = localQuran ? [] : legacySurahs([...children.map(c => c.surah_id), ...recs.map(r => r.surah_id)]);
     const plan = a.role === 'parent' ? await subscription.summary(a.id) : null;
@@ -426,7 +466,7 @@ export async function createApp(options: Options) {
       }
     }
     const setup = a.role === 'child' && !a.accountLogin && firstChild && awaitingTv(firstChild) && firstChild.revision === a.authRevision && tvSetupUntil(a) > now();
-    return { role: a.role, name: parent?.name ?? children[0]!.name, recoveryConfigured: !!parent?.recovery_hash, aiAvailable: aiProvider !== null, aiProvider, children: children.map(c => publicChild(c, extended)), recitations: recs.map(publicRec), surahs, juz30Tasks: true, readingActivities: true, readingAssignments: true, multiReadingTasks: true, activeTaskRecitations: taskRound?.current.map(publicRec) ?? [], taskPermit: taskRound?.permit ?? null, bookLibrary: true, storyGeneration: Boolean(options.writeStory), quranNotice: localQuran ? undefined : quranNotice, serverTime: now(), billing: plan, tvSetupUntil: setup ? tvSetupUntil(a) : null };
+    return { role: a.role, name: parent?.name ?? children[0]!.name, username: parent?.username ?? (a.role === 'child' ? firstChild?.username : null), recoveryConfigured: !!parent?.recovery_hash, aiAvailable: aiProvider !== null, aiProvider, children: children.map(c => publicChild(c, extended)), recitations: recs.map(publicRec), surahs, juz30Tasks: true, readingActivities: true, readingAssignments: true, multiReadingTasks: true, childProfileDeletion: true, tvWatchTimer: true, activeTaskRecitations: taskRound?.current.map(publicRec) ?? [], taskPermit: taskRound?.permit ?? null, bookLibrary: true, storyGeneration: Boolean(options.writeStory), quranNotice: localQuran ? undefined : quranNotice, serverTime: now(), billing: plan, tvSetupUntil: setup ? tvSetupUntil(a) : null };
   });
   app.get('/books/generated', async req => {
     const a = await actor(req, 'child');
@@ -449,9 +489,12 @@ export async function createApp(options: Options) {
       app.log.warn('Book generation failed');
       return reply.code(502).send({ message: 'Cerita AI belum berhasil dibuat. Coba lagi atau baca versi bawaan.' });
     }
-    await change('INSERT INTO generated_books(id,child_id,template_id,title,text) VALUES(?,?,?,?,?) ON CONFLICT(child_id,template_id) DO NOTHING',
-      randomUUID(), a.id, templateId, story.title, story.text);
-    return { book: publicStory((await findStory())!) };
+    await change(`INSERT INTO generated_books(id,child_id,template_id,title,text)
+      SELECT ?,id,?,?,? FROM children WHERE id=? FOR KEY SHARE ON CONFLICT(child_id,template_id) DO NOTHING`,
+      randomUUID(), templateId, story.title, story.text, a.id);
+    const saved = await findStory();
+    if (!saved) return fail(404, 'Profil anak tidak ditemukan.');
+    return { book: publicStory(saved) };
   });
   app.post('/recitations', { config: { rateLimit: { max: 20, timeWindow: '1 hour' } } }, async (req, reply) => {
     const a = await actor(req, 'child'); const c = (await childFor(a, a.id));
@@ -507,7 +550,6 @@ export async function createApp(options: Options) {
     const ayahs = quranTask ? quranPassage(quranTask) : surahId && !isBook ? quranText(surahId)?.ayahs : undefined;
     const firstAyah = quranTask?.firstAyah ?? null;
     const lastAyah = quranTask?.lastAyah ?? null;
-    const minSeconds = firstAyah === null ? c.min_seconds : Math.min(c.min_seconds, 5);
     const maxSeconds = isBook ? 180 : taskRecordingLimit(surahId!);
     const id = randomUUID(); const path = join(dataDir, 'tmp', `${id}.audio`);
     await writeFile(path, buffer, { mode: 0o600 });
@@ -516,15 +558,15 @@ export async function createApp(options: Options) {
       const { stdout } = await run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,wav', '-show_entries', 'format=duration,format_name:stream=codec_type', '-of', 'json', path], { timeout: 10_000, maxBuffer: 64_000 });
       const meta = JSON.parse(stdout);
       duration = Number(meta.format?.duration);
-      if (!Number.isFinite(duration) || duration < minSeconds || duration > maxSeconds || !meta.streams?.some((s: { codec_type: string }) => s.codec_type === 'audio') || meta.streams?.some((s: { codec_type: string }) => s.codec_type === 'video')) throw new Error('invalid audio');
+      if (!Number.isFinite(duration) || duration <= 0 || duration > maxSeconds || !meta.streams?.some((s: { codec_type: string }) => s.codec_type === 'audio') || meta.streams?.some((s: { codec_type: string }) => s.codec_type === 'video')) throw new Error('invalid audio');
       mime = meta.format.format_name === 'wav' ? 'audio/wav' : 'audio/mp4';
     } catch {
-      return fail(400, `Gunakan rekaman audio M4A/WAV sepanjang ${minSeconds}–${maxSeconds} detik.`);
+      return fail(400, `Gunakan rekaman audio M4A/WAV berdurasi paling lama ${maxSeconds} detik.`);
     } finally { await unlink(path).catch(() => {}); }
     const reference = recordings.reference(id, c.id);
     const inserted = await change(`INSERT INTO recitations(id,child_id,surah_id,status,duration,path,mime,created_at,feedback,
       reading_kind,book_title,reference_text,task_id,task_cycle,first_ayah,last_ayah)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM children WHERE id=? AND revision=? AND reading_cycle=? ON CONFLICT DO NOTHING`,
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM children WHERE id=? AND revision=? AND reading_cycle=? FOR KEY SHARE ON CONFLICT DO NOTHING`,
       id, c.id, isBook ? '' : surahId!, 'uploading', duration, reference, mime, now(), 'Menunggu orang tua mendengarkan.',
       isBook ? 'book' : 'quran', book?.title ?? null, book?.text ?? (quranTask ? ayahs?.join('\n') ?? null : null),
       task?.id ?? null, task ? c.reading_cycle : null, firstAyah, lastAyah, c.id, c.revision, c.reading_cycle);
@@ -561,7 +603,9 @@ export async function createApp(options: Options) {
         await change("UPDATE recitations SET feedback='AI belum bisa memeriksa. Rekaman diteruskan ke orang tua.' WHERE id=? AND status='pending' AND reviewer IS NULL", id);
       }
     }
-    return reply.code(201).send({ recitation: publicRec((await one<Recitation>('SELECT * FROM recitations WHERE id=?', id))!) });
+    const saved = await one<Recitation>('SELECT * FROM recitations WHERE id=?', id);
+    if (!saved) return fail(404, 'Rekaman tidak ditemukan.');
+    return reply.code(201).send({ recitation: publicRec(saved) });
   });
   app.get('/recitations/:id/audio', async (req, reply) => {
     const a = await actor(req); const r = (await recFor(a, paramId(req)));
@@ -595,7 +639,9 @@ export async function createApp(options: Options) {
       approved ? 'Disetujui orang tua. Terima kasih sudah membaca!' : 'Yuk, coba baca lagi. Orang tua ingin mendengar lebih jelas.',
       reviewTime, r.id, c.id, c.revision, r.task_cycle ?? c.reading_cycle);
     if (!updated.changes) return fail(409, 'Rekaman ini sudah diperiksa.');
-    return { recitation: publicRec((await one<Recitation>('SELECT * FROM recitations WHERE id=?', r.id))!) };
+    const reviewed = await one<Recitation>('SELECT * FROM recitations WHERE id=?', r.id);
+    if (!reviewed) return fail(404, 'Rekaman tidak ditemukan.');
+    return { recitation: publicRec(reviewed) };
   });
   app.delete('/recitations/:id', async req => {
     const a = await actor(req, 'parent'); const r = (await recFor(a, paramId(req)));
@@ -608,13 +654,15 @@ export async function createApp(options: Options) {
     const a = await actor(req, 'child');
     const p = tvSettings.parse(req.body);
     validateTv(p);
+    const supportsTimer = supportsTvTimer(p.tvTransport, p.tvPlatform);
     const child = await one<Child>(
       `UPDATE children AS c SET tv_brand=?,tv_transport=?,tv_platform=?,tv_host=?,tv_mac=?,revision=revision+1
-       WHERE c.id=? AND EXISTS(SELECT 1 FROM tokens t WHERE t.hash=? AND t.expires>?
+       WHERE c.id=? AND (c.tv_watch_minutes IS NULL OR ?=1) AND EXISTS(SELECT 1 FROM tokens t WHERE t.hash=? AND t.expires>?
          AND (t.role='child' AND c.username IS NULL OR t.role='child_account' AND t.auth_revision=c.account_revision))
        RETURNING *`,
-      p.tvBrand, p.tvTransport, p.tvPlatform, p.tvHost, p.tvMac, a.id, a.tokenHash, now(),
+      p.tvBrand, p.tvTransport, p.tvPlatform, p.tvHost, p.tvMac, a.id, Number(supportsTimer), a.tokenHash, now(),
     );
+    if (!child && !supportsTimer && (await childFor(a, a.id)).tv_watch_minutes !== null) return fail(409, unsupportedTvTimer);
     if (!child) return fail(401, 'Sesi habis. Silakan masuk lagi.');
     return { child: publicChild(child) };
   });
@@ -635,9 +683,10 @@ export async function createApp(options: Options) {
   });
   app.post('/tv/authorize', async req => {
     const a = await actor(req, 'child');
-    const { recitationId, tvTransport, tvRevision } = z.object({ recitationId: z.string().uuid(), tvTransport: z.enum(['infrared', 'wifi']).default('infrared'), tvRevision: z.number().int().nonnegative().optional() }).parse(req.body);
+    const { recitationId, tvTransport, tvRevision, watchTimerReady } = z.object({ recitationId: z.string().uuid(), tvTransport: z.enum(['infrared', 'wifi']).default('infrared'), tvRevision: z.number().int().nonnegative().optional(), watchTimerReady: z.boolean().optional() }).parse(req.body);
     const r = (await recFor(a, recitationId)); const c = (await childFor(a, a.id));
     if (tvTransport !== c.tv_transport || tvRevision !== undefined && tvRevision !== c.revision) return fail(409, 'Pengaturan TV berubah. Muat ulang lalu coba lagi.');
+    if (c.tv_watch_minutes !== null && (!watchTimerReady || tvRevision !== c.revision)) return fail(409, 'Aktifkan alarm dan pengingat di aplikasi terbaru untuk menjalankan timer TV.');
     if (c.tv_transport === 'infrared' && c.tv_brand === 'none') return fail(400, 'Pilih TV dulu.');
     if (c.tv_transport === 'wifi' && (c.tv_platform === 'wol' ? !c.tv_mac : !isPrivateIpv4(c.tv_host))) return fail(400, 'Lengkapi sambungan Wi-Fi TV dulu.');
     if (c.reading_assignment === 'plan') {

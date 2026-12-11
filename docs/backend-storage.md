@@ -51,7 +51,7 @@ npm run db:migrate
 node --use-env-proxy --env-file=.env.production.local dist/migrate.js
 ```
 
-Siapkan schema versi 9 sebelum memulai API dengan daftar tugas dan pilihan ayat. Untuk database kosong, perintah yang sama membuat schema dari awal. Rekaman tugas menyimpan salinan teks atau ayat yang dipakai saat upload. Runtime normal memeriksa versi schema. `DATABASE_AUTO_MIGRATE=true` tersedia untuk setup yang sengaja menyiapkan schema saat startup. Pada host yang menyuntikkan environment, jalankan `node --use-env-proxy dist/migrate.js` untuk menyiapkan schema dan `node --use-env-proxy dist/index.js` untuk API. Dockerfile memakai flag yang sama.
+Siapkan schema versi 11 sebelum memulai API dengan fitur timer TV. Versi 10 menambahkan antrean untuk mencoba ulang penghapusan file rekaman profil. Versi 11 menambahkan durasi maksimal waktu nonton per profil. Untuk database kosong, perintah yang sama membuat schema dari awal. Rekaman tugas menyimpan salinan teks atau ayat yang dipakai saat upload. Runtime normal memeriksa versi schema. `DATABASE_AUTO_MIGRATE=true` tersedia untuk setup yang sengaja menyiapkan schema saat startup. Pada host yang menyuntikkan environment, jalankan `node --use-env-proxy dist/migrate.js` untuk menyiapkan schema dan `node --use-env-proxy dist/index.js` untuk API. Dockerfile memakai flag yang sama.
 
 Neon menggunakan driver HTTP melalui HTTPS; Postgres biasa/lokal memakai pool `pg`. Semua tabel aplikasi diberi nama schema secara eksplisit, sehingga tidak bergantung pada `search_path` dari koneksi pool. Pairing dikonsumsi atomik, izin power tetap satu SQL update, dan perubahan aturan/pencabutan perangkat memakai transaksi.
 

@@ -57,6 +57,7 @@ test('username authentication accepts a four-character password and ignores user
   const loggedIn = await request('POST', '/auth/login', '', { username: ' ORANGTUA ', password: '1234' });
   assert.equal(loggedIn.statusCode, 200);
   assert.equal(loggedIn.json().name, 'OrangTua');
+  assert.equal((await request('GET', '/dashboard', loggedIn.json().token)).json().username, 'orangtua');
   assert.equal((await request('POST', '/auth/register', '', { username: 'orangtua', password: '1234' })).statusCode, 409);
   assert.equal((await request('POST', '/auth/register', '', { username: 'Baru', password: '123' })).statusCode, 400);
   assert.equal((await request('POST', '/auth/register', '', { username: 'baru@example.com', password: '1234' })).statusCode, 400);
@@ -107,10 +108,15 @@ test('TV setup expires and never overwrites a TV set by the parent', async () =>
     assert.equal((await request('POST', '/tv/setup', relinked, target)).statusCode, 409);
   } finally { now = originalTime; }
 });
-test('rejects fake, short, overlong, or wrong-surah audio and removes rejected files', async () => {
-  for (const data of [Buffer.from('not audio'), wav(2), wav(181)]) assert.equal((await upload(child, data)).statusCode, 400);
+test('rejects invalid, overlong, or wrong-surah audio and sends short audio to review', async () => {
+  for (const data of [Buffer.from('not audio'), wav(181)]) assert.equal((await upload(child, data)).statusCode, 400);
   assert.equal((await upload(child, wav(11), '114')).statusCode, 400);
   assert.equal((await readdir(join(root, 'recordings'))).length, 0);
+  const short = await upload(child, wav(2));
+  assert.equal(short.statusCode, 201);
+  const recitation = short.json().recitation;
+  assert.equal(recitation.status, 'pending');
+  assert.equal((await request('DELETE', `/recitations/${recitation.id}`, parent)).statusCode, 200);
 });
 test('manual upload stays pending and is visible only to its family', async () => {
   const response = await upload(); assert.equal(response.statusCode, 201);
@@ -127,6 +133,46 @@ test('no power permission before approval; child and outsiders cannot approve', 
   assert.equal((await request('POST', '/tv/authorize', child, { recitationId: recId })).statusCode, 403);
   assert.equal((await request('POST', `/recitations/${recId}/review`, child, { decision: 'approve' })).statusCode, 403);
   assert.equal((await request('POST', `/recitations/${recId}/review`, outsider, { decision: 'approve' })).statusCode, 404);
+});
+test('a parent can set a Wi-Fi watch timer and the child needs a timer-ready client to use the permit', async () => {
+  const call = (method: 'GET' | 'POST' | 'PUT', url: string, token = '', payload?: unknown) => app.inject({
+    method, url, remoteAddress: '127.0.0.7', headers: token ? { authorization: `Bearer ${token}` } : {}, payload,
+  });
+  const owner = (await call('POST', '/auth/register', '', { username: 'PemilikTimer', password: 'abcd' })).json().token;
+  const credentials = { username: 'AnakTimer', password: 'abcd' };
+  const profile = (await call('POST', '/children/accounts', owner, { ...credentials, name: 'Anak Timer' })).json().child;
+  const token = (await call('POST', '/auth/child/login', '', credentials)).json().token;
+  const settings = `/children/${profile.id}/policy`;
+  const wifi = { ...policy, tvBrand: 'none', tvTransport: 'wifi', tvPlatform: 'androidtv', tvHost: '192.168.1.32' };
+  assert.equal((await call('PUT', settings, outsider, { ...wifi, tvWatchMinutes: 25 })).statusCode, 404);
+  assert.equal((await call('PUT', settings, token, { ...wifi, tvWatchMinutes: 25 })).statusCode, 403);
+  assert.equal((await call('PUT', settings, owner, { ...policy, tvWatchMinutes: 25 })).statusCode, 400);
+  assert.equal((await call('PUT', settings, owner, { ...wifi, tvWatchMinutes: 241 })).statusCode, 400);
+  const saved = await call('PUT', settings, owner, { ...wifi, tvWatchMinutes: 25 });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().child.tvWatchMinutes, 25);
+  assert.equal((await call('PUT', '/child/tv', token, { tvTransport: 'infrared', tvBrand: 'lg' })).statusCode, 409);
+  assert.equal((await call('PUT', settings, owner, policy)).statusCode, 400);
+  const compatible = await call('PUT', settings, owner, { ...wifi, unlockMinutes: 20 });
+  assert.equal(compatible.statusCode, 200, compatible.body);
+  assert.equal(compatible.json().child.tvWatchMinutes, 25);
+
+  const audio = multipart(wav(3));
+  const uploaded = await app.inject({ method: 'POST', url: '/recitations', remoteAddress: '127.0.0.7',
+    headers: { ...audio.headers, authorization: `Bearer ${token}` }, payload: audio.payload });
+  assert.equal(uploaded.statusCode, 201, uploaded.body);
+  const recitationId = uploaded.json().recitation.id;
+  assert.equal((await call('POST', `/recitations/${recitationId}/review`, owner, { decision: 'approve' })).statusCode, 200);
+  const permit = { recitationId, tvTransport: 'wifi', tvRevision: compatible.json().child.tvRevision };
+  assert.equal((await call('POST', '/tv/authorize', token, permit)).statusCode, 409);
+  assert.equal((await call('POST', '/tv/authorize', token, { ...permit, watchTimerReady: true, tvRevision: undefined })).statusCode, 409);
+  const granted = await call('POST', '/tv/authorize', token, { ...permit, watchTimerReady: true });
+  assert.equal(granted.statusCode, 200, granted.body);
+  assert.equal(granted.json().tvWatchMinutes, 25);
+  assert.equal((await call('POST', '/tv/authorize', token, { ...permit, watchTimerReady: true })).statusCode, 403);
+  const disabled = await call('PUT', settings, owner, { ...policy, tvWatchMinutes: null });
+  assert.equal(disabled.statusCode, 200, disabled.body);
+  assert.equal(disabled.json().child.tvWatchMinutes, null);
 });
 test('parent approval enables exactly one authorization, even with concurrent requests', async () => {
   const decision = await request('POST', `/recitations/${recId}/review`, parent, { decision: 'approve' });
@@ -704,6 +750,7 @@ test('a mixed plan reviews the selected ayahs and grants one TV permit after all
   const url = `/children/${profile.id}/reading-tasks`;
   const assign = (tasks: unknown[]) => call('PUT', url, owner, { tasks });
   const dashboard = async () => (await call('GET', '/dashboard?reading=extended', token)).json();
+  assert.equal((await dashboard()).username, 'anakdaftar');
   assert.equal((await call('PUT', `/children/${profile.id}/policy`, owner, aiPolicy)).statusCode, 200);
   const part = { kind: 'quran', surahId: '112', firstAyah: 2, lastAyah: 2 };
   const full = { kind: 'quran', surahId: '114' };
@@ -726,10 +773,9 @@ test('a mixed plan reviews the selected ayahs and grants one TV permit after all
   const review = (id: string, decision = 'approve') => call('POST', `/recitations/${id}/review`, owner, { decision });
   const permit = (id: string) => call('POST', '/tv/authorize', token, { recitationId: id });
   assert.equal((await submit(first.id, '114', 6)).statusCode, 400);
-  assert.equal((await submit(first.id, '112', 4)).statusCode, 400);
   assert.equal((await submit('unassigned', '112', 6)).statusCode, 409);
   transcribe = async () => 'الله الصمد';
-  const sent = await submit(first.id, '112', 6);
+  const sent = await submit(first.id, '112', 4);
   assert.equal(sent.statusCode, 201, sent.body);
   const firstRecording = sent.json().recitation;
   assert.equal(firstRecording.firstAyah, 2);
