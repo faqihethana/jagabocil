@@ -26,6 +26,20 @@ class ReadingStepTest {
         assertEquals(ReadingStep.Read, readingStep(false, false, listOf(pending.copy(status = "rejected")), now))
     }
 
+    @Test fun childRemoteUsesOnlyAnActivePermitForTheCurrentAssignment() {
+        val child = Child("child", "A", "manual", "112", 5, 2, "none", false)
+        val data = Dashboard("child", "A", false, listOf(child), listOf(approved), emptyList(), now)
+        assertEquals(TaskPermit(approved.id, now + 1), data.remotePermit(now))
+        assertEquals(null, data.remotePermit(now + 1))
+        assertEquals(null, data.copy(recitations = listOf(pending, approved.copy(usedAt = now))).remotePermit(now))
+        assertEquals(null, data.copy(role = "parent").remotePermit(now))
+        val plan = data.copy(children = listOf(child.copy(readingAssignment = "plan")))
+        assertEquals(null, plan.remotePermit(now))
+        val complete = plan.copy(taskPermit = TaskPermit("last", now + 5))
+        assertEquals(complete.taskPermit, complete.remotePermit(now))
+        assertEquals(null, complete.remotePermit(now + 5))
+    }
+
     @Test fun parentAndChildAgreeOnPartialAndCompletePlans() {
         val child = Child("child", "A", "manual", "112", 5, 2, "none", false,
             readingAssignment = "plan", readingCycle = 2,

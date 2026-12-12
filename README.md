@@ -26,7 +26,7 @@ Stack: aplikasi Android + API Node.js 24/Fastify, dengan **Neon PostgreSQL dan S
 
 Aplikasi mengunci **tombol power di JagaBocil**. Tombol fisik TV, remote lain, atau aplikasi remote lain tetap dapat digunakan. Penguncian menyeluruh memerlukan integrasi yang sesuai dengan perangkat TV atau pengendali daya khusus.
 
-Saat TV menyala, anak bisa membuka **Panduan → TV saya → Remote TV** untuk mengatur volume, membisukan atau membunyikan suara, dan berpindah saluran tanpa memakai izin power. Tombol ini tersedia lewat infrared Samsung/LG atau Wi-Fi yang sudah dipasangkan. Mode Wake-on-LAN hanya mendukung power.
+Anak membuka **Beranda → TV saya** dan orang tua membuka **Beranda → Remote TV**. Keduanya memakai panel yang sama dengan kontrol arah, volume, saluran, sumber, media, dan tombol warna. Tekan **123** untuk membuka angka. Ikon pensil mengubah nama TV di HP ini. Di akun anak, **Power** dan **Nyala** memakai satu izin bacaan. Tombol **Mati** serta kontrol lainnya bisa digunakan langsung sesuai dukungan TV. Wake-on-LAN hanya mendukung perintah menyalakan TV.
 
 **Infrared:** perlu HP dengan IR blaster. Profil Samsung/LG merupakan kode umum dan harus diuji pada model TV yang dipakai. Power IR bersifat toggle: dapat menyalakan maupun mematikan TV.
 

@@ -1,10 +1,13 @@
 package com.jagabocil.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
@@ -55,10 +58,29 @@ class ChildTvSetupTest {
         showProfile(child.copy(tvTransport = "wifi", tvMac = "00:11:22:33:44:55"))
         ui.onNodeWithText("Ngaji").assertIsDisplayed()
         ui.onNodeWithText("TV saya").performClick()
+        ui.onNodeWithContentDescription("Nyalakan TV").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Matikan TV").assertDoesNotExist()
+        ui.onNodeWithContentDescription("OK").assertDoesNotExist()
         ui.onNodeWithText("Cek sambungan").assertIsDisplayed()
         ui.onNodeWithContentDescription("Kembali").performClick()
         showProfile(tv, "parent")
         ui.onNodeWithText("Remote TV").assertIsDisplayed()
         ui.onNodeWithText("Hubungkan TV dulu").assertDoesNotExist()
+    }
+
+    @Test fun remoteKeepsEditedNameForTheChosenDevice() {
+        val tv = child.copy(tvTransport = "wifi", tvMac = "00:11:22:33:44:66")
+        showProfile(tv)
+        ui.onNodeWithText("TV saya").performClick()
+        ui.onNodeWithContentDescription("Ubah nama TV").performClick()
+        ui.onNode(hasSetTextAction()).performTextReplacement("  Coocaa ruang keluarga  ")
+        ui.onNodeWithText("Simpan").performClick()
+        ui.onNodeWithText("Coocaa ruang keluarga").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Kembali").performClick()
+        showProfile(tv.copy(tvMac = "00:11:22:33:44:77"))
+        ui.onNodeWithText("TV saya").performClick()
+        ui.onNodeWithText("Coocaa ruang keluarga").assertDoesNotExist()
+        showProfile(tv)
+        ui.onNodeWithText("Coocaa ruang keluarga").assertIsDisplayed()
     }
 }

@@ -26,7 +26,11 @@ Jika Coocaa terdeteksi sebagai **Android TV / Google TV** dan kode belum muncul,
 
 Di **TV saya**, tekan **Cek sambungan** saat TV menyala. Aplikasi mengecek sesi remote yang sudah dipairing, Wi-Fi dan MAC untuk Wake-on-LAN, atau dukungan IR 38 kHz sesuai pilihan. Izin power tetap tersedia setelah pengecekan.
 
-Saat TV menyala, buka **Panduan → TV saya → Remote TV** untuk menaikkan atau menurunkan volume, membisukan atau membunyikan suara, dan berpindah saluran. Tombol ini mengirim perintah langsung ke TV tanpa memakai izin bacaan. Untuk saluran, pilih sumber siaran TV yang mendukung pindah saluran. Jika memakai infrared, arahkan IR blaster HP ke penerima TV.
+Buka **Beranda → TV saya** di akun anak. Remote anak dan orang tua memiliki panel yang sama. Tekan **123** untuk mengganti tombol arah dengan angka, lalu ketuk ikon pengarah untuk kembali. Kontrol volume, saluran, navigasi, sumber, pemutaran, dan tombol warna bekerja sesuai dukungan TV. Jika memakai infrared, arahkan IR blaster HP ke penerima TV.
+
+Pada akun anak, tombol **Power** dan **Nyala** memakai satu izin bacaan. Pilih **Mati** untuk mematikan TV tanpa memakai izin jika tersedia. **Power** dapat membalik keadaan daya, sehingga tetap memakai izin saat TV sedang menyala. Profil dengan timer memakai tombol **Nyala** dan **Mati** terpisah.
+
+Nama TV berasal dari pencarian Wi-Fi dan tersimpan per profil dan perangkat di HP ini. Untuk pasangan lama, aplikasi mencoba mencocokkan platform dan IP saat remote dibuka. Jika TV hanya mengumumkan platformnya, ketuk ikon pensil untuk memberi nama.
 
 Panel remote tersedia untuk profil IR Samsung/LG dan koneksi Wi-Fi Android/Google TV, Samsung Tizen, atau LG webOS yang sudah dipasangkan. Jika LG menolak perintah setelah pembaruan aplikasi, pilih **Hubungkan ulang TV** dan setujui akses di layar TV. Mode Wake-on-LAN khusus untuk menyalakan TV.
 
