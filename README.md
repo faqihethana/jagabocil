@@ -81,9 +81,10 @@ APK debug: `android/app/build/outputs/apk/debug/app-debug.apk`. Minimum Android 
 1. Buka APK pada emulator atau HP. Aplikasi otomatis terhubung ke `https://jagabocil.onrender.com`. Fitur timer TV memerlukan aplikasi dan API terbaru serta schema PostgreSQL versi 11.
 2. Masuk sebagai **Orang tua** dan buat akun anak. Untuk profil lama, buka **Keluarga → Siapkan login anak** agar profil dan riwayat tetap dipakai.
 3. Di HP orang tua, ketuk **Atur bacaan** di Beranda. Pilih **Ngaji** atau **Baca buku**, tentukan bacaannya, lalu ketuk **Simpan tugas**.
-4. Di HP anak, masuk lewat **Aku anak**. Bacaan dari orang tua langsung tampil di Beranda. Jika orang tua mengaktifkan **Anak pilih sendiri**, anak bisa memilih surah atau memakai cerita dari Rak Buku dengan tombol **Pakai untuk izin TV**. Rekam, dengarkan bila perlu, lalu pilih **Kirim bacaan**.
-5. Di HP orang tua, buka bacaan dari antrean **Beranda** atau notifikasi. Baca transkripsi atau putar audio, lalu pilih **Setujui** atau **Minta ulang**.
-6. Di HP anak, pilih perangkat dari **TV saya → Cari TV di Wi-Fi**. Ikuti petunjuk di layar TV bila diminta. Anak juga bisa mengatur TV sebelum mengirim bacaan. Setelah rekaman disetujui, tombol **Nyalakan TV** menggunakan izin satu kali.
+4. Di HP anak, masuk lewat **Aku anak**. Saat **Hubungkan TV dulu** muncul, nyalakan TV, pilih **Cari TV di Wi-Fi**, lalu ikuti petunjuk di layar TV. Untuk infrared atau Wake-on-LAN, gunakan **Opsi TV lainnya**. Jika TV sudah siap untuk profil ini di HP yang sama, anak langsung masuk ke Beranda.
+5. Di Beranda, buka tugas bacaan. Jika orang tua mengaktifkan **Anak pilih sendiri**, anak bisa memilih surah atau memakai cerita dari Rak Buku dengan tombol **Pakai untuk izin TV**. Rekam, dengarkan bila perlu, lalu pilih **Kirim bacaan**.
+6. Di HP orang tua, buka bacaan dari antrean **Beranda** atau notifikasi. Baca transkripsi atau putar audio, lalu pilih **Setujui** atau **Minta ulang**.
+7. Setelah semua tugas disetujui, anak bisa menekan **Nyalakan TV** untuk memakai izin satu kali.
 
 Akun yang sama bisa digunakan di dua HP untuk menguji antrean orang tua. Pada satu HP bersama, notifikasi mengikuti akun yang sedang dipakai. Setelah login anak disiapkan atau diganti, masuk kembali dengan kata sandi baru. Distribusi Play Store belum tersedia.
 

@@ -33,21 +33,22 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.sin
 
 private enum class Demo(val page: Int, val title: String, val hint: String, val action: String) {
-    Book(1, "Baca dulu, baru nonton.", "Anak bisa ngaji atau membaca cerita. Yuk, coba satu bacaan pendek.", "Buka buku contoh"),
-    Open(1, "Baca satu kalimat", "“Kelinci kecil itu berteduh di bawah pohon.”", "Sudah baca"),
-    Mic(2, "Coba rekam bacaanmu", "Di aplikasi, kamu membaca sambil merekam. Di latihan ini, mikrofon HP tetap mati.", "Coba rekam"),
-    Recording(2, "Sedang merekam", "Kalau bacaanmu sudah selesai, ketuk tombol di bawah.", "Selesai merekam"),
-    Draft(2, "Rekaman siap dikirim", "Kirim contoh ini supaya orang tua bisa memeriksanya.", "Kirim contoh bacaan"),
-    Sent(2, "Bacaan terkirim", "Sekarang giliran orang tua mendengarkan bacaan.", "Lihat dari sisi orang tua"),
-    Review(3, "Giliran orang tua", "Di HP orang tua, dengarkan rekaman sebelum menyetujui. Anggap ini tugas terakhir anak.", "Setujui tugas terakhir"),
-    Permit(3, "Izin TV siap", "Semua tugas sudah disetujui. Coba gunakan satu izin untuk menyalakan TV contoh.", "Nyalakan TV contoh"),
-    On(3, "TV contoh menyala!", "Satu izin sudah dipakai. Di rumah, hubungkan HP anak ke TV untuk mencoba alur ini.", "Selesai"),
+    Pair(1, "Hubungkan TV dulu", "Saat pertama masuk sebagai anak, pilih TV di Wi-Fi yang sama dan ikuti petunjuk di layar TV. Yuk, latihan dengan TV contoh.", "Hubungkan TV contoh"),
+    Book(2, "TV contoh terhubung", "Sekarang kamu bisa ngaji atau membaca cerita. Yuk, coba satu bacaan pendek.", "Buka buku contoh"),
+    Open(2, "Baca satu kalimat", "“Kelinci kecil itu berteduh di bawah pohon.”", "Sudah baca"),
+    Mic(3, "Coba rekam bacaanmu", "Di aplikasi, kamu membaca sambil merekam. Di latihan ini, mikrofon HP tetap mati.", "Coba rekam"),
+    Recording(3, "Sedang merekam", "Kalau bacaanmu sudah selesai, ketuk tombol di bawah.", "Selesai merekam"),
+    Draft(3, "Rekaman siap dikirim", "Kirim contoh ini supaya orang tua bisa memeriksanya.", "Kirim contoh bacaan"),
+    Sent(3, "Bacaan terkirim", "Sekarang giliran orang tua mendengarkan bacaan.", "Lihat dari sisi orang tua"),
+    Review(4, "Giliran orang tua", "Di HP orang tua, dengarkan rekaman sebelum menyetujui. Anggap ini tugas terakhir anak.", "Setujui tugas terakhir"),
+    Permit(4, "Izin TV siap", "Semua tugas sudah disetujui. Coba gunakan satu izin untuk menyalakan TV contoh.", "Nyalakan TV contoh"),
+    On(4, "TV contoh menyala!", "Satu izin sudah dipakai. Untuk menonton lagi, selesaikan bacaan berikutnya.", "Selesai"),
 }
 
 @Composable internal fun ReadingTutorial(onClose: () -> Unit) {
-    var stage by rememberSaveable { mutableStateOf(Demo.Book) }
+    var stage by rememberSaveable { mutableStateOf(Demo.Pair) }
     val back = {
-        if (stage == Demo.Book) onClose() else stage = Demo.entries[stage.ordinal - 1]
+        if (stage == Demo.Pair) onClose() else stage = Demo.entries[stage.ordinal - 1]
     }
     BackHandler(onBack = back)
     val scroll = rememberScrollState()
@@ -60,20 +61,20 @@ private enum class Demo(val page: Int, val title: String, val hint: String, val 
             TextButton(onClick = onClose) { Text("Lewati") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (page in 1..3) Spacer(Modifier.weight(1f).height(5.dp)
+            for (page in 1..Demo.On.page) Spacer(Modifier.weight(1f).height(5.dp)
                 .background(if (page <= stage.page) Forest else Soft, CircleShape))
         }
-        val accent = when (stage.page) { 1 -> Peach; 2 -> Sky; else -> Mint }
+        val accent = when (stage.page) { 2 -> Peach; 3 -> Sky; else -> Mint }
         Box(Modifier.fillMaxWidth().height(188.dp).clip(RoundedCornerShape(28.dp))
             .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.55f), accent))),
             contentAlignment = Alignment.Center) {
             when (stage.page) {
-                1 -> BookScene(stage == Demo.Open)
-                2 -> RecordingScene(stage)
+                2 -> BookScene(stage == Demo.Open)
+                3 -> RecordingScene(stage)
                 else -> TvScene(stage)
             }
         }
-        Text("Langkah ${stage.page} dari 3", color = Forest, style = MaterialTheme.typography.labelLarge)
+        Text("Langkah ${stage.page} dari ${Demo.On.page}", color = Forest, style = MaterialTheme.typography.labelLarge)
         Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stage.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
                 color = Ink, fontWeight = FontWeight.Bold)
@@ -160,7 +161,12 @@ private enum class Demo(val page: Int, val title: String, val hint: String, val 
                 }
                 drawPath(hills, Forest)
             }
-            Icon(if (stage == Demo.Review) Icons.Outlined.Lock else Icons.Outlined.PowerSettingsNew,
+            val symbol = when (stage) {
+                Demo.Pair -> Icons.Outlined.Wifi
+                Demo.Review -> Icons.Outlined.Lock
+                else -> Icons.Outlined.PowerSettingsNew
+            }
+            Icon(symbol,
                 null, Modifier.size(32.dp).graphicsLayer { alpha = 1f - light }, tint = Cream)
         }
         Spacer(Modifier.size(12.dp, 10.dp).background(Ink))
