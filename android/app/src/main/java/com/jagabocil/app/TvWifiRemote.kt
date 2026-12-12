@@ -112,13 +112,15 @@ internal class TvWifiRemote(context: Context, private val wifi: WifiTv) {
 
     internal suspend fun turnOff(platform: String, host: String, saved: JSONObject) {
         require(supportsTvWatchTimer("wifi", platform)) { "TV ini belum mendukung mati otomatis." }
-        connectPaired(host, platform, saved, turnOff = true).use { it.send() }
+        withContext(Dispatchers.IO) {
+            connectPaired(host, platform, saved, turnOff = true).use { it.send() }
+        }
     }
 
-    suspend fun togglePower(target: TvTarget) {
+    suspend fun prepareToggle(target: TvTarget): TvCommand {
         val tv = target.settings
         require(tv.tvPlatform == "samsung" || tv.tvPlatform == "androidtv") { "Pakai tombol Nyalakan TV atau Matikan TV." }
-        connectPaired(tv.tvHost, tv.tvPlatform, pairedCredential(target), togglePower = true).use { it.send() }
+        return connectPaired(tv.tvHost, tv.tvPlatform, pairedCredential(target), togglePower = true)
     }
 
     private suspend fun prepareConnected(target: TvTarget, key: TvRemoteKey? = null): TvCommand {

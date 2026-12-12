@@ -43,6 +43,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val wifiTv = WifiTv(application)
     internal val tvRemote = TvWifiRemote(application, wifiTv)
     private val parentTvPreferences = application.getSharedPreferences("parent_tv_remote", Context.MODE_PRIVATE)
+    private val tvNames = application.getSharedPreferences("tv_names", Context.MODE_PRIVATE)
+    private var savedTvNames by mutableStateOf(tvNames.all.toMap())
     private var parentTvSettings by mutableStateOf<TvSettings?>(null)
     internal val parentTvTarget get() = activeAccount?.takeIf { it.role == "parent" }?.let { account ->
         parentTvSettings?.let { TvTarget("parent:${account.id}", it) }
@@ -280,7 +282,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun pollUpdates() {
         val data = dashboard ?: return
         if (SystemClock.elapsedRealtime() - lastLoadedAt < 15_000) return
-        val readingScreen = screen in listOf("home", "history", "child-reading")
+        val readingScreen = screen in listOf("home", "history", "child-reading") || screen == "tv-setup" && !tvPairCodeNeeded
         if (data.role == "parent" && (readingScreen || screen.startsWith("review:")) ||
             data.role == "child" && (readingScreen && (data.readingAssignments || data.recitations.any { it.status == "pending" }) ||
                 screen == "books" && data.readingAssignments)) {
@@ -636,6 +638,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelTvPair() { tvRemote.cancelPair(); tvPairCodeNeeded = false }
     internal suspend fun discoverTvs() = tvDiscovery.find()
 
+    private fun TvTarget.nameKey() = with(settings) {
+        "$credentialScope|$tvTransport|$tvBrand|$tvPlatform|$tvHost|${if (wakeOnly) tvMac else ""}"
+    }
+
+    internal fun tvName(target: TvTarget) = savedTvNames[target.nameKey()] as? String
+
+    internal fun saveTvName(target: TvTarget, name: String) {
+        val clean = name.filterNot(Char::isISOControl).trim().take(64)
+        if (clean.isBlank()) return
+        tvNames.edit { putString(target.nameKey(), clean) }
+        savedTvNames = tvNames.all.toMap()
+    }
+
     fun openTvSetup() {
         if (busy || recording || recordedFile != null) return
         tvPairError = null
@@ -648,7 +663,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         screen = tvReturnScreen
     }
 
-    internal fun saveTv(settings: TvSettings, connect: Boolean = false) = action {
+    internal fun saveTv(settings: TvSettings, connect: Boolean = false, name: String? = null) = action {
         cancelTvPair()
         tvPairError = null
         val selected = dashboard?.children?.singleOrNull()
@@ -660,6 +675,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         dashboard = dashboard?.copy(children = listOf(child))
         val target = child.tvTarget()
+        if (name != null && tvName(target) == null) saveTvName(target, name)
         tvPaired = tvRemote.paired(target)
         if (connect && foreground && !tvPaired) connectTv(target)
         else message = "Pilihan TV disimpan."
@@ -701,12 +717,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             tvPairCodeNeeded = false
         }
     }
-    fun pressTvKey(key: TvRemoteKey) = action {
-        val data = dashboard ?: return@action
-        if (!foreground || data.role != "child" || screen != "tv-setup") return@action
-        val child = data.children.firstOrNull() ?: return@action
-        sendTvKey(child.tvTarget(), key)
-        message = "Tombol ${key.label} dikirim."
+    internal fun childPower(command: TvPower) {
+        val data = dashboard ?: return
+        if (!foreground || data.role != "child" || screen != "tv-setup" || needsTvSetup) return
+        val child = data.children.firstOrNull() ?: return
+        if (command == TvPower.Off) {
+            action { turnOff(child.tvTarget()) }
+            return
+        }
+        val permit = data.remotePermit(serverNow())
+        if (permit == null) {
+            message = "Tunggu persetujuan bacaan untuk menyalakan TV."
+            return
+        }
+        power(permit.recitationId, toggle = command == TvPower.Toggle)
     }
 
     internal fun openParentTvRemote() {
@@ -725,12 +749,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         screen = if (screen.startsWith("parent-remote:")) profileRemoteReturnScreen else "home"
     }
 
-    internal fun saveParentTv(settings: TvSettings) = action {
+    internal fun saveParentTv(settings: TvSettings, name: String? = null) = action {
         val account = activeAccount?.takeIf { it.role == "parent" && dashboard?.role == "parent" } ?: return@action
         cancelTvPair()
         parentTvPreferences.edit { putString(account.id, api.json.encodeToString(settings)) }
         parentTvSettings = settings
         val target = parentTvTarget ?: return@action
+        if (name != null && tvName(target) == null) saveTvName(target, name)
         if (!settings.infrared && !settings.wakeOnly && !tvRemote.paired(target) && foreground) connectTv(target)
         else message = "TV dipilih untuk remote orang tua."
     }
@@ -739,8 +764,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         parentRemoteTarget()?.let { connectTv(it) }
     }
 
-    internal fun pressParentTvKey(key: TvRemoteKey) = action {
-        val target = parentRemoteTarget() ?: return@action
+    internal fun pressTvKey(key: TvRemoteKey) = action {
+        val data = dashboard ?: return@action
+        val target = if (data.role == "child") {
+            if (!foreground || screen != "tv-setup" || needsTvSetup) return@action
+            data.children.firstOrNull()?.tvTarget()
+        } else parentRemoteTarget()
+        if (target == null) return@action
         sendTvKey(target, key)
     }
 
@@ -770,18 +800,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return if (screen == "parent-remote") parentTvTarget else parentRemoteChild()?.tvTarget()
     }
 
-    internal fun parentPower(power: ParentTvPower) = action {
+    internal fun parentPower(power: TvPower) = action {
         val target = parentRemoteTarget() ?: return@action
         val tv = target.settings
         val child = parentRemoteChild()
         when (power) {
-            ParentTvPower.Toggle -> {
+            TvPower.Toggle -> {
                 require(tv.supportsToggle && child?.tvWatchMinutes == null) { "Gunakan Nyalakan TV atau Matikan TV." }
                 if (tv.infrared) withContext(Dispatchers.IO) { infrared.power(tv.tvBrand) }
-                else tvRemote.togglePower(target)
+                else withContext(Dispatchers.IO) { tvRemote.prepareToggle(target).use { it.send() } }
                 message = "Perintah Power dikirim."
             }
-            ParentTvPower.On -> {
+            TvPower.On -> {
                 child?.let(::checkTvTimerReady)
                 val command = tvRemote.prepare(target)
                 try {
@@ -791,11 +821,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     message = "Perintah nyalakan TV dikirim."
                 } finally { withContext(Dispatchers.IO) { command.close() } }
             }
-            ParentTvPower.Off -> {
-                tvRemote.turnOff(tv.tvPlatform, tv.tvHost, tvRemote.pairedCredential(target))
-                message = "Perintah matikan TV dikirim."
-            }
+            TvPower.Off -> turnOff(target)
         }
+    }
+
+    private suspend fun turnOff(target: TvTarget) {
+        val tv = target.settings
+        require(!tv.infrared && !tv.wakeOnly) { "Koneksi ini tidak punya perintah khusus untuk mematikan TV." }
+        tvRemote.turnOff(tv.tvPlatform, tv.tvHost, tvRemote.pairedCredential(target))
+        message = "Perintah matikan TV dikirim."
     }
 
     internal fun tvAlarmPermissionIntent() = tvTimers.permissionIntent()
@@ -887,10 +921,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }.onFailure { stopPlayback(); message = "Rekaman belum bisa diputar. Coba rekam ulang." }
     }
     fun stopPlayback() { player?.release(); player = null; playing = null; playbackFile?.delete(); playbackFile = null }
-    fun power(recitationId: String) = action {
-        val c = dashboard?.children?.firstOrNull() ?: return@action
+    fun power(recitationId: String, toggle: Boolean = false) = action {
+        val data = dashboard?.takeIf { it.role == "child" } ?: return@action
+        val c = data.children.firstOrNull() ?: return@action
+        val target = c.tvTarget()
+        if (toggle) require(target.settings.supportsToggle && c.tvWatchMinutes == null) { "Gunakan Nyalakan TV atau Matikan TV." }
         checkTvTimerReady(c)
-        val command = if (c.tvTransport == "wifi") tvRemote.prepare(c.tvTarget()) else null
+        val command = when {
+            target.settings.infrared -> null
+            toggle -> tvRemote.prepareToggle(target)
+            else -> tvRemote.prepare(target)
+        }
         try {
             check(foreground) { "Permintaan dibatalkan karena aplikasi ditutup." }
             if (command == null) infrared.check(c.tvBrand)
@@ -904,7 +945,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 require(c.tvWatchMinutes == result.tvWatchMinutes) { "Durasi timer TV berubah. Muat ulang pengaturan." }
                 armTvTimer(c, result.tvWatchMinutes)
                 command.send()
-                message = "Permintaan nyalakan dikirim lewat Wi-Fi. Cek layar TV; dukungan standby berbeda pada tiap model."
+                message = if (toggle) "Perintah Power dikirim." else "Permintaan nyalakan dikirim lewat Wi-Fi. Cek layar TV; dukungan standby berbeda pada tiap model."
             } else { infrared.power(result.tvBrand); message = "Sinyal power dikirim. Arahkan bagian infrared HP ke TV." }
         }
         finally { withContext(Dispatchers.IO) { runCatching { command?.close() } }; load() }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -87,11 +88,7 @@ import kotlinx.coroutines.delay
                 }
             }
         }
-        if (step !is ReadingStep.Approved) {
-            TextButton(onClick = vm::openTvSetup, enabled = !vm.busy) {
-                Text(if (child.awaitsTv) "Pilih TV" else "TV saya")
-            }
-        }
+        RemoteShortcut(vm)
         Spacer(Modifier.height(4.dp))
     }
     if (showSurahs && child.readingAssignment == "free") {
@@ -158,9 +155,15 @@ import kotlinx.coroutines.delay
         if (waiting != null) OutlinedButton(
             onClick = { vm.checkReadingResult(waiting.id) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth(),
         ) { Text(if (vm.checkingReadingResult) "Mengecek hasil…" else "Cek hasil") }
-        if (permit == null) TextButton(onClick = vm::openTvSetup, enabled = !vm.busy) {
-            Text(if (child.awaitsTv) "Pilih TV" else "TV saya")
-        }
+        RemoteShortcut(vm)
+    }
+}
+
+@Composable private fun RemoteShortcut(vm: AppViewModel) {
+    TextButton(onClick = vm::openTvSetup, enabled = !vm.busy) {
+        Icon(Icons.Outlined.SettingsRemote, null)
+        Spacer(Modifier.width(6.dp))
+        Text("TV saya")
     }
 }
 

@@ -841,33 +841,28 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     var manual by rememberSaveable { mutableStateOf(false) }
     val needsLink = child.tvTransport == "wifi" && !vm.tvPaired
     if (firstSetup) Header(vm, data)
-    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().verticalScroll(rememberScrollState())
+    Column(Modifier.widthIn(max = 480.dp).fillMaxSize().verticalScroll(rememberScrollState())
         .padding(horizontal = 20.dp, vertical = if (firstSetup) 4.dp else 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!firstSetup) Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = vm::leaveTvSetup, enabled = !vm.busy) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali") }
-            SectionTitle("TV saya")
+            SectionTitle("Remote TV")
         }
-        val detail = when {
-            child.awaitsTv -> "Nyalakan TV dan sambungkan ke Wi-Fi yang sama dengan HP ini. Pilih TV bersama orang tua sebelum mulai membaca."
-            firstSetup && child.tvTransport == "infrared" -> "HP ini tidak punya infrared. Pilih TV di Wi-Fi untuk mulai membaca."
-            needsLink && child.tvPlatform == "androidtv" -> "Android / Google TV · ${child.tvHost}\nTekan Hubungkan TV, lalu masukkan kode enam karakter yang muncul di layar TV."
-            needsLink -> "TV · ${child.tvHost}\nTekan Hubungkan TV, lalu setujui permintaan di layar TV."
-            child.tvTransport == "wifi" -> "Pilihan Wi-Fi tersimpan di akunmu."
-            else -> "Profil infrared ${child.tvBrand.uppercase()} tersimpan di akunmu."
+        if (firstSetup || needsLink) {
+            val device = vm.tvName(child.tvTarget()) ?: if (child.tvPlatform == "androidtv") "Android / Google TV" else "TV"
+            val detail = when {
+                child.awaitsTv -> "Nyalakan TV dan sambungkan ke Wi-Fi yang sama dengan HP ini. Pilih TV bersama orang tua sebelum mulai membaca."
+                child.tvTransport == "infrared" -> "HP ini tidak punya infrared. Pilih TV di Wi-Fi untuk mulai membaca."
+                child.tvPlatform == "androidtv" -> "$device · ${child.tvHost}\nTekan Hubungkan TV, lalu masukkan kode enam karakter yang muncul di layar TV."
+                else -> "$device · ${child.tvHost}\nTekan Hubungkan TV, lalu setujui permintaan di layar TV."
+            }
+            ReadingBanner(null, if (firstSetup) "Hubungkan TV dulu" else "Sambungan TV", detail, Sky, Icons.Outlined.Tv)
         }
-        ReadingBanner(null, if (firstSetup) "Hubungkan TV dulu" else "Sambungan TV", detail, Sky, Icons.Outlined.Tv)
         if (needsLink) {
             vm.tvPairError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(onClick = { vm.pairTv(child) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan TV") }
         } else if (!firstSetup && !child.awaitsTv) {
-            when {
-                child.tvTransport == "wifi" && child.tvPlatform == "wol" ->
-                    Text("Wake-on-LAN hanya bisa menyalakan TV. Pilih koneksi remote Wi-Fi atau infrared untuk mengatur suara dan saluran.", color = Muted)
-                child.tvTransport == "infrared" && !vm.infrared.available ->
-                    Text("HP ini belum mendukung infrared. Pilih TV di Wi-Fi untuk memakai remote.", color = Muted)
-                else -> TvRemoteControls(vm, child.tvTransport == "infrared")
-            }
+            ChildRemote(vm, data, child)
             OutlinedButton(onClick = { vm.checkTv(child) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Cek sambungan") }
             if (child.tvTransport == "wifi" && child.tvPlatform != "wol") {
                 TextButton(onClick = { vm.pairTv(child) }, enabled = !vm.busy) { Text("Hubungkan ulang TV") }
@@ -892,29 +887,36 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     if (searching) TvDiscoveryDialog(vm, onDismiss = { searching = false }) { tv ->
         searching = false
         val mac = child.tvMac.takeIf { child.tvPlatform == tv.platform.id && child.tvHost == tv.host }.orEmpty()
-        vm.saveTv(TvSettings("none", "wifi", tv.platform.id, tv.host, mac), connect = true)
+        vm.saveTv(TvSettings("none", "wifi", tv.platform.id, tv.host, mac), connect = true, name = tv.name)
     }
 }
 
-@Composable private fun TvRemoteControls(vm: AppViewModel, infrared: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle("Remote TV")
-        Text(if (infrared) "Arahkan infrared HP ke TV yang menyala." else "Gunakan saat TV menyala.", color = Muted)
-        for (keys in listOf(
-            listOf(TvRemoteKey.VolumeDown, TvRemoteKey.VolumeUp),
-            listOf(TvRemoteKey.Mute),
-            listOf(TvRemoteKey.ChannelDown, TvRemoteKey.ChannelUp),
-        )) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (key in keys) {
-                    OutlinedButton(
-                        onClick = { vm.pressTvKey(key) },
-                        enabled = !vm.busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    ) { Text(key.label) }
-                }
-            }
+@Composable private fun ChildRemote(vm: AppViewModel, data: Dashboard, child: Child) {
+    val target = child.tvTarget()
+    val tv = target.settings
+    var now by remember(data.serverTime) { mutableLongStateOf(vm.serverNow()) }
+    val permit = data.remotePermit(now)
+    LaunchedEffect(permit) {
+        if (permit != null) {
+            delay((permit.expiresAt - vm.serverNow()).coerceAtLeast(0))
+            now = vm.serverNow()
         }
+    }
+    val timed = child.tvWatchMinutes != null
+    val needsAlarm = timed && !vm.tvAlarmAllowed
+    RemoteTvName(vm, target, paired = true)
+    TvWatchStatus(vm, child)
+    val hint = when {
+        needsAlarm && permit != null -> null
+        permit == null -> "Kamu bisa menyalakan TV setelah bacaan disetujui."
+        tv.infrared -> "Arahkan HP ke TV. Power memakai satu izin."
+        tv.supportsToggle && !timed -> "Power atau Nyala memakai satu izin. Untuk mematikan, pilih Mati."
+        else -> "Satu izin nyala tersedia sampai ${time(permit.expiresAt)}."
+    }
+    if (hint != null) Text(hint, color = Muted, style = MaterialTheme.typography.bodyMedium)
+    else TvAlarmAccess(vm)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        TvRemotePanel(tv, !vm.busy, timed, permit != null && !needsAlarm, vm::childPower, vm::pressTvKey)
     }
 }
 

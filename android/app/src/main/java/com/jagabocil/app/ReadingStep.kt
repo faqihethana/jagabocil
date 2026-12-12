@@ -18,6 +18,14 @@ internal fun readingStep(recording: Boolean, hasDraft: Boolean, history: List<Re
     return ReadingStep.Read
 }
 
+internal fun Dashboard.remotePermit(now: Long): TaskPermit? {
+    if (role != "child") return null
+    val child = children.firstOrNull() ?: return null
+    if (child.readingAssignment == "plan") return taskPermit?.takeIf { it.expiresAt > now }
+    val approved = recitations.firstOrNull { it.childId == child.id && it.canUse(now) } ?: return null
+    return TaskPermit(approved.id, requireNotNull(approved.expiresAt))
+}
+
 internal fun Dashboard.approvalMessage(id: String, now: Long): String {
     val confirmed = "Bacaan disetujui."
     val reviewed = recitations.find { it.id == id } ?: return confirmed
