@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -23,8 +24,7 @@ class AccountAccessTest {
     private val parent = SavedAccount("parent", "bersama", "Orang Tua Uji")
     private val child = SavedAccount("child", "bersama", "Anak Uji")
 
-    @get:Rule(order = 0)
-    val accounts = object : ExternalResource() {
+    private val accounts = object : ExternalResource() {
         override fun before() {
             val store = SessionStore(RuntimeEnvironment.getApplication())
             store.clear()
@@ -40,8 +40,8 @@ class AccountAccessTest {
         }
     }
 
-    @get:Rule(order = 1)
-    val ui = createAndroidComposeRule<MainActivity>()
+    private val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(accounts).around(ui)
 
     @Test fun bothRolesCanBeSelectedWithTheSameUsername() {
         ui.onNodeWithText("Pilih akun").performScrollTo().assertIsDisplayed()

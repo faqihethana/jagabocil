@@ -154,7 +154,7 @@ class MainActivity : FragmentActivity() {
     }
     Scaffold(containerColor = Cream, snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (vm.dashboard != null && vm.screen in listOf("home", "history", "family", "quran", "books") && !recordingInProgress) {
+            if (vm.dashboard != null && !vm.needsTvSetup && vm.screen in listOf("home", "history", "family", "quran", "books") && !recordingInProgress) {
                 val parent = vm.dashboard?.role == "parent"
                 Column {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -182,6 +182,7 @@ class MainActivity : FragmentActivity() {
                 vm.screen == "account-login" -> Welcome(vm, switching = true)
                 vm.screen == "biometric-settings" -> BiometricSettings(vm) { authenticateBiometric(it, true) }
                 vm.screen == "tutorial" -> ReadingTutorial(onClose = vm::closeTutorial)
+                data != null && vm.needsTvSetup && vm.screen != "tv-setup" -> TvSetupScreen(vm, data, firstSetup = true)
                 vm.screen == "quran" -> QuranScreen(vm.quran, vm.api, accountMenu = childAccountMenu(vm, data)) { vm.screen = "home" }
                 vm.screen == "books" -> BookLibraryScreen(vm, accountMenu = childAccountMenu(vm, data), onExit = vm::closeBooks)
                 data == null && !vm.loggedIn -> Welcome(vm)
@@ -305,7 +306,7 @@ private fun readingTaskReturn(route: String) =
                 }
                 Column(Modifier.padding(top = if (switching) 0.dp else extraSpace * 0.23f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TaskLink("Orang tua", "Atur tugas dan periksa bacaan.", Icons.Outlined.People, Mint) { role = "parent" }
-                    TaskLink("Aku anak", "Masuk dan mulai membaca.", Icons.Outlined.Mic, Sky) { role = "child" }
+                    TaskLink("Aku anak", "Hubungkan TV, lalu mulai membaca.", Icons.Outlined.Tv, Sky) { role = "child" }
                 }
                 if (!switching) {
                     if (vm.savedAccounts.isNotEmpty()) TextButton(onClick = vm::openAccountPicker) { Text("Pilih akun tersimpan") }
@@ -423,7 +424,7 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     data.children.filter { it.id in vm.awaitingFirstReading }.forEach { child ->
         child.username?.let { username ->
             ReadingBanner(null, "Masuk di HP ${child.name}",
-                "Di HP anak, buka JagaBocil, pilih Aku anak, lalu masuk dengan username $username dan kata sandi anak.",
+                "Pilih Aku anak, masuk dengan username $username dan kata sandi anak, lalu bantu anak menghubungkan TV sebelum membaca.",
                 accent = Mint, icon = Icons.Outlined.People)
         }
     }
@@ -834,29 +835,32 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
     )
 }
 
-@Composable private fun TvSetupScreen(vm: AppViewModel, data: Dashboard) {
+@Composable private fun TvSetupScreen(vm: AppViewModel, data: Dashboard, firstSetup: Boolean = false) {
     val child = data.children.firstOrNull() ?: return
     var searching by remember { mutableStateOf(false) }
     var manual by rememberSaveable { mutableStateOf(false) }
     val needsLink = child.tvTransport == "wifi" && !vm.tvPaired
-    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    if (firstSetup) Header(vm, data)
+    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 20.dp, vertical = if (firstSetup) 4.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!firstSetup) Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = vm::leaveTvSetup, enabled = !vm.busy) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Kembali") }
             SectionTitle("TV saya")
         }
         val detail = when {
-            child.awaitsTv -> "Nyalakan TV, lalu sambungkan HP dan TV ke Wi-Fi yang sama."
+            child.awaitsTv -> "Nyalakan TV dan sambungkan ke Wi-Fi yang sama dengan HP ini. Pilih TV bersama orang tua sebelum mulai membaca."
+            firstSetup && child.tvTransport == "infrared" -> "HP ini tidak punya infrared. Pilih TV di Wi-Fi untuk mulai membaca."
             needsLink && child.tvPlatform == "androidtv" -> "Android / Google TV · ${child.tvHost}\nTekan Hubungkan TV, lalu masukkan kode enam karakter yang muncul di layar TV."
             needsLink -> "TV · ${child.tvHost}\nTekan Hubungkan TV, lalu setujui permintaan di layar TV."
             child.tvTransport == "wifi" -> "Pilihan Wi-Fi tersimpan di akunmu."
             else -> "Profil infrared ${child.tvBrand.uppercase()} tersimpan di akunmu."
         }
-        ReadingBanner(null, if (child.awaitsTv) "Pilih TV" else "Sambungan TV", detail, Sky, Icons.Outlined.Tv)
+        ReadingBanner(null, if (firstSetup) "Hubungkan TV dulu" else "Sambungan TV", detail, Sky, Icons.Outlined.Tv)
         if (needsLink) {
             vm.tvPairError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(onClick = { vm.pairTv(child) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Hubungkan TV") }
-        } else if (!child.awaitsTv) {
+        } else if (!firstSetup && !child.awaitsTv) {
             when {
                 child.tvTransport == "wifi" && child.tvPlatform == "wol" ->
                     Text("Wake-on-LAN hanya bisa menyalakan TV. Pilih koneksi remote Wi-Fi atau infrared untuk mengatur suara dan saluran.", color = Muted)
@@ -869,7 +873,15 @@ private fun childAccountMenu(vm: AppViewModel, data: Dashboard?): (@Composable (
                 TextButton(onClick = { vm.pairTv(child) }, enabled = !vm.busy) { Text("Hubungkan ulang TV") }
             }
         }
-        TaskLink("Cari TV di Wi-Fi", "Pilih dari TV yang ditemukan.", Icons.Outlined.Search, Mint, enabled = !vm.busy) { searching = true }
+        if (firstSetup && !needsLink) {
+            Button(onClick = { searching = true }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Search, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Cari TV di Wi-Fi")
+            }
+        } else {
+            TaskLink("Cari TV di Wi-Fi", "Pilih dari TV yang ditemukan.", Icons.Outlined.Search, Mint, enabled = !vm.busy) { searching = true }
+        }
         TextButton(onClick = { manual = !manual }, enabled = !vm.busy) { Text(if (manual) "Tutup opsi TV" else "Opsi TV lainnya") }
         if (manual) key(child.tvRevision) {
             TvSettingsEditor(vm, child.tvTarget().settings.takeUnless { child.awaitsTv }) { settings ->

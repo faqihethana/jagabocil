@@ -95,6 +95,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var selectedTaskId by mutableStateOf<String?>(null)
     internal var generatedStories by mutableStateOf<Map<String, Story>>(emptyMap()); private set
     var tvPaired by mutableStateOf(false); private set
+    internal val needsTvSetup: Boolean
+        get() {
+            val data = dashboard ?: return false
+            if (data.role != "child") return false
+            val child = data.children.firstOrNull() ?: return false
+            return when {
+                child.awaitsTv -> true
+                child.tvTransport == "infrared" -> !infrared.available
+                else -> !tvPaired
+            }
+        }
     var tvPairError by mutableStateOf<String?>(null); private set
     private var tvReturnScreen = "home"
     private var profileRemoteReturnScreen = "home"
@@ -190,7 +201,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         coroutineContext.ensureActive()
         applyDashboard(result, token)
     }
-    private suspend fun applyDashboard(result: Dashboard, token: String) {
+    internal suspend fun applyDashboard(result: Dashboard, token: String) {
         val current = activeAccount
         val username = result.username ?: result.children.firstOrNull()?.username.takeIf { result.role == "child" }
         if (current == null && !username.isNullOrBlank()) {
@@ -209,6 +220,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (previous == null || previous != result.copy(serverTime = previous.serverTime)) dashboard = result
         if (result.role == "child") {
             val child = result.children.firstOrNull()
+            if (previous?.children?.firstOrNull()?.tvTarget() != child?.tvTarget()) {
+                cancelTvPair()
+                tvPairError = null
+            }
             tvPaired = child?.tvTarget()?.let(tvRemote::paired) == true
             if (child?.readingAssignment != "free") {
                 selectedSurahId = null
@@ -567,7 +582,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun startRecording() {
         if (busy || recording || recordedFile != null) return
         val data = dashboard ?: return
-        if (data.role != "child") return
+        if (data.role != "child" || needsTvSetup) return
         val child = data.children.firstOrNull() ?: return
         val assigned = child.readingAssignment != "free"
         val task = selectedTask(child)
@@ -662,7 +677,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         } catch (error: Exception) {
             val detail = if (error is java.io.IOException) "Layanan remote di ${target.settings.tvHost} belum menjawab."
                 else error.message ?: "TV belum berhasil dipasangkan."
-            if (screen == "tv-setup" && !tvPaired) {
+            if (needsTvSetup) {
                 message = null
                 tvPairError = detail
             } else {
@@ -672,11 +687,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!foreground) { cancelTvPair(); return }
         tvPairCodeNeeded = !paired
-        if (paired) { tvPaired = true; message = "TV terhubung ke HP ini." }
+        if (paired) {
+            tvPaired = true
+            message = "TV terhubung ke HP ini."
+        }
     }
     fun finishTvPair(code: String) = action {
-        try { tvRemote.finishPair(code); tvPaired = true; message = "Android TV terhubung." }
-        finally { tvPairCodeNeeded = false }
+        try {
+            tvRemote.finishPair(code)
+            tvPaired = true
+            message = "Android TV terhubung."
+        } finally {
+            tvPairCodeNeeded = false
+        }
     }
     fun pressTvKey(key: TvRemoteKey) = action {
         val data = dashboard ?: return@action

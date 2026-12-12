@@ -361,7 +361,7 @@ import kotlinx.coroutines.delay
 }
 
 @Composable private fun TvPermitControls(vm: AppViewModel, child: Child, recitationId: String, expiresAt: Long?) {
-    val tvReady = !child.awaitsTv && if (child.tvTransport == "infrared") vm.infrared.available else vm.tvPaired
+    val tvReady = !vm.needsTvSetup
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         expiresAt?.let { Text("Izin berlaku sampai ${time(it)} untuk satu kali menyalakan TV.", color = Muted) }
         child.tvWatchMinutes?.let { Text("Waktu nonton maksimal $it menit.", color = Muted) }
